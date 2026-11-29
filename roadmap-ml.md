@@ -2,7 +2,7 @@
 **Owner:** Angel Hernandez
 **Rama base:** `master` (cada PR sale de `master` y vuelve a `master`)
 **Empieza:** después de que #175 (Uruguay → `master`) y PR-036 (README) estén mergeados. Antes de eso, este archivo es solo el plan
-**Última actualización:** 2026-11-18 (plan inicial; decisiones del owner del 2026-11-18 anotadas abajo)
+**Última actualización:** 2026-11-29 (Fase 6, la demo pública, con las decisiones D-ML9 y D-ML10 del owner)
 
 > Esta es la última fase del proyecto. El roadmap principal ([`roadmap.md`](./roadmap.md)) y el de
 > Uruguay (`roadmap-uruguay.md`, que llega con #175) siguen vigentes, y este archivo **no** los
@@ -24,10 +24,13 @@
 >    control negativo, el pipeline en SageMaker y los errores que encontramos.
 > 2. **La certificación AWS Certified Machine Learning Engineer – Associate (MLA-C01).** Cada
 >    fase de SageMaker está mapeada a un dominio del examen (ver la tabla «Mapa a la certificación»).
+> 3. **Una demo pública** (Fase 6): una URL donde cualquiera pregunta en español ("¿qué número
+>    ganó el sorteo X?", "¿es aleatorio el 5 de Oro?") y recibe una respuesta sacada de los datos.
+>    El ML es la evidencia; el chat es la vitrina que la vuelve accesible.
 
 ---
 
-## Decisiones del owner (2026-11-18)
+## Decisiones del owner
 
 | # | Decisión | Elegida | Por qué |
 |---|---|---|---|
@@ -35,6 +38,8 @@
 | D-ML2 | Orden | **a) primero estadística local**, sin infraestructura nueva | Valida las ideas sin gastar ni abrir permisos. La nube solo recibe lo que ya demostró valer |
 | D-ML3 | Alcance | **a) Uruguay primero** | Unos 13.000 sorteos contra unos 120 de Santa Lucía: mucha más potencia estadística. Guatemala entra en la Fase 4 |
 | D-ML4 | Planificación | **a) este archivo**, con IDs `ML-NNN` | El mismo método que con Uruguay |
+| D-ML9 | Formato de la demo pública (2026-11-29) | **a) solo chat** (no un formulario) | Es lo que más se nota. Las preguntas de ejemplo clickeables (DEMO-006) evitan la caja vacía |
+| D-ML10 | Dónde se planifica la demo (2026-11-29) | **a) aquí, como Fase 6** (`DEMO-NNN`), después del reporte de ML-050 | El ML es la base. Así el chat también puede responder con sus resultados (DEMO-008) |
 
 ---
 
@@ -216,6 +221,43 @@ resultados de la nube iguales a los locales sobre el mismo snapshot.
 
 ---
 
+# Fase 6 — Demo pública: preguntas en lenguaje natural (text-to-SQL)
+
+Empieza después de ML-050. **No es ML**: un modelo de lenguaje traduce la pregunta a SQL, Athena
+la responde sobre vistas curadas del oro (y, en DEMO-008, sobre las tablas de `uy/ml/`), y el
+modelo redacta la respuesta **solo con las filas que devolvió la consulta**.
+
+```
+pregunta → API (Lambda) → LLM genera un SELECT → validación → Athena (solo lectura, vistas curadas)
+        → LLM redacta con esas filas → respuesta + el SQL + la fecha de los datos
+```
+
+**Principios** (se suman a las reglas de trabajo):
+- **Nunca inventar.** Si la consulta no devuelve filas, la respuesta es "no tengo ese sorteo", no
+  una suposición. La cobertura se dice: Santa Lucía solo es verificable completa desde 2024.
+- **No predice números.** Una pregunta como "¿qué número va a salir?" se contesta explicando por
+  qué no se puede y enlazando al reporte de ML-050.
+- **Transparencia:** cada respuesta muestra el SQL que la produjo y la fecha de la última
+  actualización de los datos.
+- **Solo lectura, siempre.** El rol de la demo lee vistas curadas y nada más: ni bronce, ni plata,
+  ni escritura. Aunque alguien manipule el prompt, el SQL no puede hacer daño.
+
+| ID | Qué | Notas |
+|---|---|---|
+| DEMO-001 | **Diseño, seguridad y costos** | Modelo de amenazas de un endpoint público (abuso, inyección en el prompt, costo descontrolado). Un rol mínimo con grants de Lake Formation por vista más `lakeformation:GetDataAccess` (las dos cosas, nunca `ALL`). Un workgroup de Athena propio con tope de bytes por consulta. Límite de peticiones y concurrencia reservada en la Lambda. Un AWS Budget con alarma. Se mide el costo por pregunta (el LLM pesa más que Athena, que cuesta el piso de 10 MiB). Aislamiento de los otros proyectos de la cuenta (D-ML12) |
+| DEMO-002 | **Vistas curadas y diccionario** | Vistas de Athena pensadas para preguntas (Uruguay y Santa Lucía), con nombres y descripciones claras. Un diccionario de negocio para el prompt: qué es "el premio mayor", "el gordo", un Extraordinario, la Revancha, etc. Es la capa que más decide la calidad de las respuestas |
+| DEMO-003 | **Conjunto de evaluación (antes del motor)** | ~100 preguntas en español con su respuesta correcta, escritas **antes** de construir el motor (el mismo espíritu de la regla 4). Incluye trampas: sorteos que no existen, años fuera de cobertura, pedidos de predicción, intentos de inyección y preguntas ambiguas. El umbral de aceptación se fija aquí |
+| DEMO-004 | **El motor, en local** | Genera un solo `SELECT`; se valida antes de correr (se parsea, solo vistas permitidas, con `LIMIT`). Responde solo con las filas devueltas y devuelve el SQL. Se mide contra DEMO-003 en local antes de tocar la nube (como D-ML2) |
+| DEMO-005 | **La API en AWS** | Lambda detrás de API Gateway (o una Function URL), con límite de peticiones, CORS restringido y el modelo vía Bedrock. Stack y estado propios (D-ML11) |
+| DEMO-006 | **La página** | El chat, 4–5 preguntas de ejemplo clickeables, el panel "ver el SQL", la fecha de los datos y una nota visible: "esto no predice números" con enlace a ML-050. Se publica junto al reporte (D-ML8) |
+| DEMO-007 | **Monitoreo y abuso** | Alarmas de costo, errores y throttling (con las lecciones de alarmas: 7 días de evaluación como máximo, 0 no es lo mismo que "sin dato"). Las preguntas se guardan sin datos personales y con retención corta, para ampliar DEMO-003 |
+| DEMO-008 | **Preguntas sobre los resultados del ML** | Las tablas de `uy/ml/` (ML-032) entran a las vistas. El chat responde "¿es aleatorio el 5 de Oro?" con el resultado, su potencia y su etiqueta (exploratorio o confirmatorio) |
+
+**G6 — puerta de publicación:** la URL se comparte solo si DEMO-003 pasa su umbral, el Budget y el
+límite de peticiones se probaron de verdad (no solo en el plan) y el owner revisa la página.
+
+---
+
 ## Mapa a la certificación MLA-C01
 
 Dominios del examen. Los pesos son los publicados en la guía oficial; **hay que reconfirmarlos en
@@ -238,6 +280,8 @@ ML-052**, porque AWS los actualiza.
 | D-ML6 | ¿Qué orquesta el job? | a) un paso en Step Functions · b) SageMaker Pipelines | **b**: es lo que pregunta el examen, y dispararlo con EventBridge deja la máquina de Uruguay intacta |
 | D-ML7 | ¿Cómo se monitorea la deriva? | a) Model Monitor · b) un Processing propio | **a** si su costo en batch es razonable (ML-030 lo mide); si no, **b** |
 | D-ML8 | ¿Dónde se publica el reporte de ML-050? | a) GitHub Pages, junto al diagrama · b) un artifact | **a**: queda en el mismo sitio que el resto del portafolio |
+| D-ML11 | ¿Dónde vive la infraestructura de la demo? | a) `terraform/demo/`, stack y estado propios · b) dentro de `terraform/ml/` | **a**: un endpoint público tiene otro perfil de riesgo; su apply y su destroy no deben tocar el ML |
+| D-ML12 | ¿En qué cuenta de AWS corre la demo? | a) la misma cuenta, con IAM estricto · b) una cuenta aparte en AWS Organizations | **b** si el costo y el esfuerzo son razonables (DEMO-001 lo evalúa): un endpoint público no debería compartir cuenta con otros proyectos |
 
 ---
 
@@ -256,7 +300,7 @@ ML-052**, porque AWS los actualiza.
 
 | ID | Tema | Estado | PR |
 |---|---|---|---|
-| ML-000 | Este roadmap | **en revisión** (2026-11-18) | — |
+| ML-000 | Este roadmap | merged | #178 |
 | ML-001 | Plan de análisis pre-registrado | todo | — |
 | ML-002 | Entorno local y paquete `sorteos.ml` | todo (después de #175) | — |
 | ML-010 | Snapshot de datos | todo | — |
@@ -292,3 +336,13 @@ ML-052**, porque AWS los actualiza.
 | ML-050 | Reporte de resultados | todo | — |
 | ML-051 | La charla | todo | — |
 | ML-052 | Preparación de MLA-C01 | todo | — |
+| DEMO-000 | La Fase 6 en este roadmap | **en revisión** (2026-11-29) | — |
+| DEMO-001 | Diseño, seguridad y costos de la demo | todo | — |
+| DEMO-002 | Vistas curadas y diccionario | todo | — |
+| DEMO-003 | Conjunto de evaluación | todo | — |
+| DEMO-004 | Motor text-to-SQL en local | todo | — |
+| DEMO-005 | API en AWS | todo | — |
+| DEMO-006 | La página | todo | — |
+| DEMO-007 | Monitoreo y abuso | todo | — |
+| DEMO-008 | Preguntas sobre los resultados del ML | todo | — |
+| G6 | Puerta de publicación | — | — |
