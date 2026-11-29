@@ -120,8 +120,11 @@ imp aws_iam_role_policy_attachment.sfn_execution_policy_attachment "sfn-lottery-
 imp aws_iam_role_policy_attachment.eventbridge_to_sfn_policy_attachment "eventbridge-to-sfn-role-${ENV}/${pol}/eventbridge-to-sfn-policy-${ENV}"
 
 echo "== IAM user_policy_attachments (id = user-name/policy-arn) =="
-imp aws_iam_user_policy_attachment.attach_results_user_dev    "santa-lucia-dev/${pol}/athena-results-s3-access"
-imp aws_iam_user_policy_attachment.attach_results_user_adming "angel-adming/${pol}/athena-results-s3-access"
+# Historical (PR-004). PR-009 moved these out of state (see docs/runbooks/PR-009-iam-migration.md);
+# the user names are placeholders so the public repo does not name real IAM users. The dev user
+# was deleted on 2026-11-29.
+imp aws_iam_user_policy_attachment.attach_results_user_dev    "<dev-user>/${pol}/athena-results-s3-access"
+imp aws_iam_user_policy_attachment.attach_results_user_adming "<admin-user>/${pol}/athena-results-s3-access"
 
 echo "== Network (IDs looked up by Name tag) =="
 VPC_ID=$(lookup aws ec2 describe-vpcs --filters "Name=tag:Name,Values=lottery-vpc-${ENV}" --query 'Vpcs[0].VpcId' --output text)
