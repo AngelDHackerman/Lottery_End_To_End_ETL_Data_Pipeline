@@ -336,7 +336,7 @@ ML-052**, porque AWS los actualiza.
 | ML-050 | Reporte de resultados | todo | — |
 | ML-051 | La charla | todo | — |
 | ML-052 | Preparación de MLA-C01 | todo | — |
-| DEMO-000 | La Fase 6 en este roadmap | **en revisión** (2026-11-29) | — |
+| DEMO-000 | La Fase 6 en este roadmap | **en revisión** (2026-11-29) | #186 |
 | DEMO-001 | Diseño, seguridad y costos de la demo | todo | — |
 | DEMO-002 | Vistas curadas y diccionario | todo | — |
 | DEMO-003 | Conjunto de evaluación | todo | — |
