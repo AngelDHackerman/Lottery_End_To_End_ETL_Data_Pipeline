@@ -278,3 +278,92 @@ crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
    - **La expectativa está mal y el sitio cambió de forma legítima:** corrijo `suites.py`, corro `make dq-sync`, los tests y `make dq` (solo lectura), abro un PR, subo el zip y relanzo.
    - **El dato está mal de verdad:** el gate hizo su trabajo. Se arregla el parser o el dato, no la expectativa.
 3. **Último recurso:** `enable_silver_dq=false` apaga el gate entero. Es el rollback de PR-033, no la respuesta a una falsa alarma.
+
+## Parada 6 — Oro y Athena (2026-12-01)
+
+### ¿Qué workgroups de Athena hay?
+
+**Respuesta corta:** "Tres: `lottery-wg` para Santa Lucía, `lottery-uy-wg` para Uruguay y `primary`, el que AWS crea por defecto y no uso. Uruguay tiene el suyo para tener un tope de escaneo y no mezclar las consultas ni las métricas de los dos países."
+
+| Workgroup | Para qué | Resultados en | Tope por consulta |
+|---|---|---|---|
+| `lottery-wg` | Santa Lucía: consultas y los 7 CTAS del oro | `s3://lottery-athena-results-prod/` | ninguno |
+| `lottery-uy-wg` | Uruguay: consultas y el oro | `s3://lottery-athena-results-prod/uy/` (SSE-S3) | 100 MiB |
+| `primary` | el de AWS por defecto, sin uso | sin configurar | ninguno |
+
+- **Los dos tienen `enforce_workgroup_configuration = false`:** con `true`, Athena rechaza todo CTAS que trae su propio `external_location`, y así se construye el oro.
+
+### ¿Qué pasa si una de las 6 tablas de `src/sorteos/core/gold.py` sale vacía?
+
+**Respuesta corta:** "No se publica ninguna. Uruguay construye las seis como tablas `stg_`, cuenta las filas de las seis y solo después hace el swap. Si una tiene 0 filas, borra las staging y queda publicado el oro de anoche, entero."
+
+- **Corrección mía:** `core/gold.py` es el oro de Uruguay (6 tablas). Santa Lucía tiene 7 y su código está en `src/loteria/gold/purge_and_load.py`.
+- **Por qué contar:** un swap a una tabla vacía "funciona" y nadie lo nota hasta que alguien cuenta.
+
+### ¿Qué es la retención y qué son las dos generaciones?
+
+**Respuesta corta:** "Una generación es una construcción completa de una tabla, guardada en su propia carpeta `run=.../`. Se guardan dos: la viva, a la que apunta el catálogo, y la anterior, que es el destino del rollback. El resto se borra después del swap."
+
+- **Por qué se ve con `aws s3 ls`:** cada generación es un prefijo, y `s3 ls` lo muestra como `PRE run=.../`. S3 dice qué generaciones existen; solo el catálogo (`aws glue get-table`) dice cuál está viva.
+- **Uruguay:** la generación es un timestamp UTC, así que el nombre ya da el orden. La tabla guarda la anterior en `gold.previous_generations`.
+- **Santa Lucía:** la generación es el nombre de la ejecución (dos UUID, sin orden), así que decide cuál es la vieja por la fecha de los archivos.
+- **Restos en Santa Lucía:** del diseño anterior a PR-042 quedan un archivo suelto en `gold/draw_summary/` (2026-09-17) y `year=2024/2025/2026` en `gold/geo_winnings/`. La retención no los ve a propósito: solo borra carpetas `run=`.
+
+### ¿Por qué un oro incremental costaría más?
+
+**Respuesta corta:** "Porque Athena cobra un mínimo de 10 MiB por consulta. Los 7 CTAS de Santa Lucía escanean 4,84 MiB en total y cada uno se cobra como 10 MiB: unos $0,019 al año. Un incremental necesita más consultas, el `INSERT INTO` más una lectura para no duplicar, y cada una paga el mínimo."
+
+- **Por qué reconstruir todo:** se repara solo (una corrida a medias la arregla la siguiente), absorbe las correcciones (pozos que llegan tarde, un parser arreglado) sin lógica de upsert y es idempotente.
+- **Dónde va el tiempo:** `BuildGold` pasa solo el 9 % escaneando; el resto es orquestación.
+- **Cuándo cambiarlo:** el plan incremental está guardado como L8. La primera señal para retomarlo es que `gold_draw_summary` escanee más de 10 MiB.
+
+### ¿Cuáles fueron los 3 arreglos de permisos que necesitó el swap del oro?
+
+**Respuesta corta:** "Tres errores en la misma tarde (2026-09-24), cada uno escondía al siguiente: el `TableInput` pasó de una lista de campos prohibidos a una de permitidos, Lake Formation necesitaba `ALTER` sobre las tablas y no sobre la base, e IAM necesitaba la acción singular `glue:UpdatePartition`."
+
+| PR | Quién lo rechazó | Qué pasó | Arreglo |
+|---|---|---|---|
+| PR-031.3 | botocore, antes de llegar a AWS | AWS agregó el campo `IsMaterializedView` y la lista de campos prohibidos no lo quitaba | lista de campos permitidos |
+| PR-042.3 | Lake Formation | `ALTER` sobre la base no alcanza a sus tablas | `ALTER` sobre las tablas |
+| PR-042.4 | IAM | Glue autoriza las APIs `Batch*` ítem por ítem, con la acción singular | `glue:Create/Update/DeletePartition` |
+
+- **La lección:** cuando un AccessDenied nombra una acción, primero leo qué sistema lo produjo. Lake Formation e IAM son dos puertas independientes para la misma llamada.
+- **El tercero dejó algo a medias:** `gold_geo_winnings` quedó con la tabla en la generación nueva y las particiones en la vieja. La corrida siguiente lo reparó sola.
+
+### ¿Dónde guarda Athena los resultados de cada consulta?
+
+**Respuesta corta:** "En un bucket aparte, `lottery-athena-results-prod`: Santa Lucía en la raíz y Uruguay en `uy/`. Cada consulta deja su `.csv` y su `.metadata`, y una regla de lifecycle los borra a los 30 días. Los datos del oro no van ahí: el CTAS los escribe en su `external_location`, dentro del data lake."
+
+### ¿Por qué uso DuckDB?
+
+**Respuesta corta:** "Para probar el SQL del oro de Uruguay en mi laptop, sin AWS y en CI. El SQL se escribe una vez, para Athena, y DuckDB lo corre tal cual sobre la plata local con `make uy-gold-local`, en menos de un segundo. Antes de publicar, las seis consultas se corrieron en los dos motores y dieron lo mismo, fila por fila."
+
+- **Decisión D34** (`docs/uruguay/DESIGN.md`): `duckdb` está solo en el extra `dev`. No es dependencia de ninguna Lambda ni job.
+- **Lo que costó:** Athena (Trino) y DuckDB no hablan exactamente el mismo SQL. Hay que evitar, por ejemplo, dividir enteros (Athena da un entero y DuckDB un decimal) y usar un alias en el mismo `SELECT`. La lista está en `sql/uy/gold/README.md` y la vigila `tests/unit/sorteos/test_uy_gold_sql.py`.
+- **Dónde no se usa:** Santa Lucía no tiene esta prueba local; su SQL de oro solo corre en Athena.
+
+### ¿Qué ve un usuario de Athena si consulta justo durante el swap?
+
+**Respuesta corta:** "Nunca ve una tabla vacía ni a medio escribir. Mientras se construye, el oro nuevo vive en tablas `stg_` que nadie consulta. Cada swap es un `UpdateTable`, atómico: la tabla apunta a la carpeta vieja o a la nueva. Una consulta que ya estaba corriendo termina con la generación vieja, que sigue en S3."
+
+- **La única ventana es entre tablas:** Uruguay cambia las seis seguidas, con milisegundos de diferencia, así que un `JOIN` justo en ese instante podría mezclar dos noches. Santa Lucía cambia cada tabla en su propia iteración del Map, así que la ventana dura más.
+
+### ¿Por qué CTAS y no Glue ETL o dbt?
+
+**Respuesta corta:** "Porque el oro son agregaciones `SELECT` sobre tablas que ya están en el catálogo. Un CTAS hace el `SELECT`, escribe el Parquet y registra la tabla en una sola operación, sin cluster, por $0,019 al año. Glue ETL sería Spark para 5 MiB. dbt conviene con decenas de modelos encadenados; aquí son 7 + 6 tablas independientes que solo leen plata."
+
+- **dbt sumaría** una herramienta más, dónde correrla (Lambda, ECS o MWAA) y su configuración. Y por debajo, `dbt-athena` también ejecuta CTAS.
+- **El SQL plano además es portable:** el de Uruguay corre también en DuckDB.
+- **Cuándo lo revisaría:** si el oro creciera a muchos modelos que dependen unos de otros.
+- **Nota:** el repo no documenta esta comparación; es mi argumento.
+
+### ¿Cómo vuelvo atrás si el oro nuevo sale mal?
+
+**Respuesta corta:** "Apunto la tabla a la generación anterior, que la retención guarda justo para eso. No se borra nada. El rollback dura hasta la siguiente corrida; la solución de fondo es arreglar el SQL o la plata."
+
+- **Uruguay:** la anterior está en `gold.previous_generations`. En Athena, con `lottery-uy-wg`: `ALTER TABLE lottery_uy_db.<tabla> SET LOCATION 's3://.../uy/gold/<tabla>/run=<anterior>/'`, en las seis tablas para que queden en la misma noche (`docs/runbooks/UY-044-gold.md`).
+- **Santa Lucía:** `glue get-table`, cambiar `Location` al `run=` anterior y `glue update-table`. En las tres tablas particionadas (`geo_winnings`, `vendor_leaderboard`, `time_series`) también hay que mover las particiones (`docs/runbooks/PR-042.2-retire-generations.md`, §5).
+
+### Pendientes de la parada
+
+- **Analizar la debilidad del oro de Santa Lucía:** cada una de sus 7 tablas se construye y se publica por separado (una iteración del Map por tabla, concurrencia 3) y nadie cuenta las filas antes del swap. Por eso puede publicar unas tablas y fallar en otras, con el oro mezclando dos semanas, o publicar una tabla vacía si el SQL tiene un bug. Uruguay ya lo resuelve: construye todas, las cuenta y solo después las cambia juntas. Evaluar si conviene llevar Santa Lucía a `sorteos.core.gold.Builder`.
