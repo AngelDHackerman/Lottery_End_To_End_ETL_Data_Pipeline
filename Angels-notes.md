@@ -181,3 +181,100 @@
 ### ¿Cómo sabes qué versión del parser produjo cada fila?
 
 **Respuesta corta:** "Cada fila lleva `parser_version`, junto con `source_key` y `run_id`: sé qué versión, de qué archivo y en qué corrida. La debilidad es que la versión se sube a mano en `lineage.py`. Si alguien cambia el parser y se olvida de subirla, la columna miente."
+
+## Parada 5 — Calidad de datos (2026-11-30)
+
+### ¿Qué es Great Expectations y cómo lo uso aquí?
+
+**Respuesta corta:** "Es una librería de Python para escribir reglas sobre los datos (expectativas) y validar un dataset contra ellas. Cada expectativa dice si pasó o falló y da ejemplos de los valores malos. Aquí las reglas se escriben en Python, se generan JSON para leerlas sin correr nada, y un test falla si los dos se separan."
+
+- **Fuente de verdad:** `src/loteria/dq/suites.py`. Los JSON de `qa/great_expectations/expectations/` se generan con `make dq-sync`.
+- **El test de deriva:** `test_committed_json_is_in_sync` en `tests/unit/test_dq_suites.py`.
+- **Dónde corre:** en producción, como el Glue job `loteria-silver-dq-prod` (paso `RunSilverDQ` de la Step Function); en mi laptop, con `make dq`. En los dos casos lee todos los Parquet de plata en S3.
+
+### ¿Qué son las 29 expectativas sobre las dos tablas de Santa Lucía?
+
+**Respuesta corta:** "15 sobre `sorteos`, 13 sobre `premios` y 1 de integridad referencial que se arma en cada corrida. Vigilan que no falten datos, que no haya sorteos duplicados, que los valores estén en rango, que no aparezcan categorías nuevas, el linaje y que cada premio apunte a un sorteo que existe."
+
+| Tipo | Qué atrapa | Ejemplo |
+|---|---|---|
+| Completitud | datos faltantes | `numero_sorteo`, `fecha_sorteo`, `monto`, `letras` no nulos |
+| Unicidad | un sorteo escrito dos veces | `numero_sorteo` único: la más importante, porque el oro contaría doble sin que nadie lo note |
+| Rangos | valores absurdos | fecha entre 2024 y 2035, números premiados ≥ 1, `monto` ≥ 0 |
+| Conjuntos | categorías nuevas o mal parseadas | `tipo_sorteo` ∈ {ORDINARIO, EXTRAORDINARIO}, los 22 departamentos |
+| Entre columnas | campos invertidos | `fecha_caducidad` > `fecha_sorteo` |
+| Formato | líneas mal partidas | `letras` cumple `^[A-Z]+$` |
+| Volumen | una lectura vacía que saldría "en verde" | al menos 1 fila |
+| Linaje (4 + 4) | algo escribió en plata fuera del pipeline | `run_id`, `ingested_at`, `source_key`, `parser_version` no nulos si `parser_version >= 1` |
+| Referencial (1) | premios huérfanos | cada `premios.numero_sorteo` existe en `sorteos` |
+
+- **La referencial no vive en la suite fija:** la lista válida son los sorteos que hay hoy en plata, así que una lista escrita en el código estaría vieja en una semana. El runner la arma en cada corrida.
+
+### ¿Qué es el gate de Santa Lucía?
+
+**Respuesta corta:** "Es el paso de la Step Function entre los crawlers de plata y el oro. Si pasa, se construye el oro; si falla cualquier expectativa, llega un correo por SNS, la ejecución falla y el oro de la semana anterior sigue publicado."
+
+```
+crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
+                         └──falla──→ NotifyDQFailure (SNS) → SilverDQFailed
+```
+
+- **Solo lectura:** el job tiene su propio rol, que solo puede leer S3 y escribir logs. Un validador que puede modificar lo que valida ya no es un gate.
+- **Se probó en los dos sentidos:** pasó con la plata real y bloqueó apuntando a un prefijo que no existe, sin tocar `silver/`. Así se probó el bloqueo sin romper nada, y además que el mensaje distingue un error de cableado de uno de calidad.
+
+### ¿Por qué uso `make dq` y no un comando de Terraform?
+
+**Respuesta corta:** "Porque `make dq` no es Terraform. `make` solo ejecuta las recetas del `Makefile`, y `make dq` corre `python scripts/run_dq.py`. Terraform solo crea el Glue job en AWS; la validación local no pasa por Terraform."
+
+- **Por qué `make`:** un nombre corto en vez de un comando largo, variables con valores por defecto (`PARTITIONED_BUCKET=...`), los mismos comandos que corre CI (`make lint`) y protecciones (`make destroy` exige `CONFIRM=YES`).
+- **Corrección mía:** yo pensaba que `make` era parte de Terraform. Es una herramienta aparte; algunas recetas llaman a Terraform y otras no.
+
+### ¿Por qué Great Expectations corre en Glue 5.0?
+
+**Respuesta corta:** "Por la versión de Python, no por Spark. GX 1.x necesita Python 3.10 o más, y Glue Python Shell llega solo a 3.9. Glue 5.0 trae Python 3.11. El job nunca arranca Spark: pago un cluster para tener un intérprete más nuevo, y una vez por semana son centavos."
+
+- **La trampa:** en 3.9, `pip` no falla. Instala sin avisar GX 0.18, que tiene otra API, y el job revienta al importar, un jueves.
+- **Las alternativas eran peores:** reescribir las expectativas para GX 0.18, o mantener otro runtime en Lambda o Fargate.
+- **Lo que costó:** el script tiene que ser un `.py` plano, no un zip; instalar GX con pip al arrancar llegó a tardar unos 21 minutos, y por eso el timeout subió a 60. Uruguay lo resolvió instalando desde wheels con `--no-index --no-deps` (arranque de 46 a 67 s).
+
+### ¿Qué hace `make uy-reconcile`?
+
+**Respuesta corta:** "Compara la plata local de Uruguay contra fuentes de las que no salió y termina con código 1 si algo no cuadra. Es de solo lectura y no le pide nada al sitio."
+
+- **Calendario:** cada día de sorteo de cada juego tiene un sorteo o una razón para no tenerlo (`calendar_events`). Si no, el hueco queda *open*.
+- **`draw_gaps`:** lo recalcula desde `draws` y lo compara con la tabla guardada.
+- **Número de sorteo:** cada uno es el anterior + 1, salvo los marcados `draw_number_out_of_sequence`.
+- **Cuarentena:** lo que hay en ella, contra los sorteos que sí llegaron a plata.
+- **Los conteos de la DNLQ:** los de `ver_estadisticas` guardados en bronce por `make uy-estadisticas`.
+
+### ¿Por qué las expectativas se perfilaron con los datos reales y no se inventaron?
+
+**Respuesta corta:** "Porque una expectativa inventada o sale roja el primer día con datos buenos, y el equipo aprende a saltarse el gate, o es tan floja que no atrapa nada. Lo que quiero detectar es el día en que el sitio cambia, así que tengo que describir lo que el sitio publica, no lo que debería publicar."
+
+- **El ejemplo más claro:** el sitio escribe "ALTA VERAPÁZ" con una tilde que no va. Una lista bien escrita bloquearía el pipeline cada semana.
+- **Más hallazgos del perfilado** (111 sorteos y 116,757 premios): hay exactamente 22 departamentos distintos, así que un 23.º significa que algo cambió; el ~91% de `departamento` es nulo, así que no lleva expectativa de no nulo; `letras` tiene 32 combinaciones legítimas y pueden salir más, por eso un regex y no una lista.
+- **El linaje es condicional** por lo mismo: 222 archivos son anteriores a esas columnas.
+
+### ¿Qué diferencia hay entre una fila en cuarentena, un `dq_flag` y una expectativa que falla?
+
+**Respuesta corta:** "La cuarentena es una fila o archivo que no entra a plata. El `dq_flag` es una fila que entra con una etiqueta de algo raro pero aceptado. La expectativa que falla es un veredicto sobre toda la tabla, y es la única que detiene el oro."
+
+| | Nivel | ¿Llega a plata? | ¿Detiene el pipeline? |
+|---|---|---|---|
+| Cuarentena | fila o archivo, al parsear | no, va a `quarantine/` con el motivo | no; la reviso yo y no hay reintento automático |
+| `dq_flag` (solo Uruguay) | fila | sí, con una etiqueta de un catálogo cerrado (por ejemplo `pozo_plata_equals_oro`) | no; el oro puede filtrar por ella |
+| Expectativa que falla | todo el dataset, después de escribir plata | plata ya está escrita | **sí**: el oro no se reconstruye y suena la alarma |
+
+- **Analogía:** la cuarentena es mercancía rechazada en la puerta, el flag es mercancía que entra con una nota pegada, y la expectativa que falla es el inspector cerrando la tienda.
+- **Cómo se relacionan:** las dos primeras existen para que las rarezas esperadas no hagan fallar la tercera.
+
+### Si el gate bloquea por error un jueves, ¿qué hago?
+
+**Respuesta corta:** "Primero nada urgente: el oro de la semana anterior sigue publicado. Leo el motivo, decido si fue infraestructura, una expectativa mal escrita o un dato malo de verdad, y solo entonces actúo. Nunca aflojo una expectativa solo para ver el verde."
+
+1. **Leer:** el correo de SNS, la línea `DQ RESULT` en `/aws-glue/jobs/loteria-silver-dq-prod` y los valores que fallaron (`partial_unexpected_list`).
+2. **Clasificar y actuar:**
+   - **Cableado o infraestructura** ("No Silver data to validate", timeout, fallo de pip): arreglo la causa y relanzo la ejecución. Es seguro, porque el transform no reescribe sorteos que ya están en plata.
+   - **La expectativa está mal y el sitio cambió de forma legítima:** corrijo `suites.py`, corro `make dq-sync`, los tests y `make dq` (solo lectura), abro un PR, subo el zip y relanzo.
+   - **El dato está mal de verdad:** el gate hizo su trabajo. Se arregla el parser o el dato, no la expectativa.
+3. **Último recurso:** `enable_silver_dq=false` apaga el gate entero. Es el rollback de PR-033, no la respuesta a una falsa alarma.
