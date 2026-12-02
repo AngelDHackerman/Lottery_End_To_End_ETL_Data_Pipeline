@@ -426,10 +426,10 @@ crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
 
 ### ¿Por qué Guatemala corre una vez por semana y Uruguay todas las noches?
 
-**Respuesta corta:** "Por el ritmo de cada fuente. Santa Lucía sortea una vez por semana y su sitio solo muestra el último sorteo; correr más seguido no trae nada. Uruguay sortea todos los días, la Nocturna termina cerca de las 21:20 y su HTML sale 3 a 13 minutos después, de ahí las 23:30 (D16)."
+**Respuesta corta:** "Por el ritmo de cada fuente. Santa Lucía sortea una vez por semana, así que correr más seguido no trae nada nuevo. Uruguay sortea todos los días, la Nocturna termina cerca de las 21:20 y su HTML sale 3 a 13 minutos después, de ahí las 23:30 (D16)."
 
 - **Por qué jueves:** después del sorteo del sábado el sitio queda días detrás de la Waiting Room de Cloudflare. El jueves es el punto tranquilo de la semana.
-- **El riesgo distinto:** el sitio de Uruguay guarda el histórico, así que lo que llega tarde se pide la noche siguiente. El de Guatemala no tiene archivo en línea, así que una semana fallida es un punto único de falla.
+- **El riesgo distinto:** el sitio de Uruguay guarda más de 20 años, así que lo que llega tarde se pide la noche siguiente. loteria.org.gt guarda cada sorteo unos 6 meses (prociegosysordos.org.gt, solo un mes), y pasado ese plazo se pierde para siempre. Una semana fallida se recupera a mano con el id del sorteo (`lottery_number`) dentro de esa ventana; el riesgo real es que nadie se entere en 6 meses.
 
 ### ¿Por qué Santa Lucía usa Glue, crawlers y CTAS, y Uruguay otra cosa?
 
@@ -636,7 +636,7 @@ flowchart TB
 
 ### ¿Cuántas alarmas falsas tuviste y qué cambiaste por eso?
 
-**Respuesta corta:** "Ninguna. Todas las alertas que recibí fueron reales: casi todas del canario de GitHub Actions, que avisa un día antes cuando el sitio de Guatemala cambia. Las que llegaron de producción fueron un par de veces en que no vi el correo del canario a tiempo y el error llegó al jueves. No se perdió ningún dato: los sorteos de Santa Lucía siguen publicados unos 6 meses y Uruguay tiene más de 20 años de registros."
+**Respuesta corta:** "Ninguna. Todas las alertas que recibí fueron reales: casi todas del canario de GitHub Actions, que avisa un día antes cuando el sitio de Guatemala cambia. Las que llegaron de producción fueron un par de veces en que no vi el correo del canario a tiempo y el error llegó al jueves. No se perdió ningún dato: los sorteos de Santa Lucía siguen publicados unos 6 meses en loteria.org.gt (después se pierden para siempre) y Uruguay tiene más de 20 años de registros."
 
 - **El historial del canario:** falló el 2026-09-02, el 2026-09-09 y el 2026-09-23, las veces que cambió el perfil del proxy que acepta Cloudflare. Desde el 2026-09-30, todas sus corridas salieron bien.
 - **Lo que sí me dolió fueron los silencios, y cada uno cambió el diseño:**
