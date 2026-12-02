@@ -649,3 +649,78 @@ flowchart TB
 ### Pendientes de la parada
 
 - **Crear el dashboard de Uruguay** con sus widgets: ejecuciones por noche (exitosas, fallidas, vencidas) y duración, duración por paso (fetch, silver, GX, oro), las cuatro métricas EMF (`FetchRequests`, `FetchErrors`, `OpenDrawGaps`, `SilverQuarantineRows`), las Lambdas (invocaciones, errores, duración), Athena de `lottery-uy-wg` y una consulta de Logs Insights sobre los reportes de la noche. Decidir ahí si el activo de Uruguay se mide sumando `uy/` a `object-count` o si alcanza con las métricas EMF.
+
+## Parada 9 — Seguridad e IAM (2026-12-02)
+
+### ¿Qué es Lake Formation?
+
+**Respuesta corta:** "Es una capa de permisos encima del catálogo de Glue. IAM dice 'este rol puede usar Glue y leer este prefijo de S3'; Lake Formation dice 'este rol puede hacer `SELECT` en esta tabla', incluso por columnas. Cuando un prefijo de S3 se registra en Lake Formation, Athena y Glue ya no leen con el `s3:GetObject` del que pregunta: le piden a Lake Formation credenciales temporales solo para esa tabla (credential vending)."
+
+### ¿Por qué una lectura necesita el grant de Lake Formation y el permiso IAM `lakeformation:GetDataAccess`?
+
+**Respuesta corta:** "Porque son dos puertas en la misma llamada. IAM decide si mi rol puede pedirle credenciales a Lake Formation; el grant de Lake Formation decide sobre qué tabla se las da. Con una sola de las dos, la lectura falla."
+
+| Puerta | Qué pregunta | Si falta, el error dice |
+|---|---|---|
+| IAM: `lakeformation:GetDataAccess` | ¿Este rol puede pedirle credenciales a Lake Formation? | `no identity-based policy allows the lakeformation:… action` |
+| Grant de Lake Formation (`SELECT`) | ¿Sobre qué tabla? | `Insufficient Lake Formation permission(s): Required Select on …` |
+
+- La acción IAM no admite recursos, así que va con `Resource = "*"`. Todo el acotamiento por tabla vive en el grant.
+- **Antes bastaba con IAM.** En modo híbrido, Lake Formation le da todo al grupo `IAMAllowedPrincipals` y decide IAM. Cambió cuando registramos `silver/` con `aws_lakeformation_resource`: desde ahí, leer plata pasa por credential vending, y en PR-022 todos los CTAS de oro murieron por falta de `GetDataAccess` aunque el grant ya existía. Además, las tablas que creó a mano un principal concreto (los `gold_*` de la consola) quedan gobernadas por Lake Formation aunque estemos en modo híbrido.
+- **Cómo leo el error:** si nombra "Lake Formation permission", falta el grant (`modules/lake-formation`); si dice "no identity-based policy allows", falta la acción IAM (`modules/iam`).
+
+### ¿Por qué nunca se usa `ALL` en los grants?
+
+**Respuesta corta:** "Porque Lake Formation guarda `ALL` ya expandido en los seis permisos (`ALTER, DELETE, DESCRIBE, DROP, INSERT, SELECT`). Terraform escribe `["ALL"]`, lee seis, ve una diferencia y reemplaza el grant en cada `apply`: revoca y vuelve a dar acceso, y el plan nunca llega a `No changes`. Enumerar los permisos lo arregla y, de paso, deja escrito qué tiene cada rol."
+
+### ¿Por qué el pipeline corre fuera de la VPC?
+
+**Respuesta corta:** "Porque necesita internet y lo demás no vive en una VPC. Una Lambda fuera de la VPC sale a internet gratis; dentro necesitaría un NAT Gateway, unos $32 al mes por zona más el tráfico, más que todo el resto del proyecto. S3, Glue, Athena, Step Functions y DynamoDB son servicios regionales con endpoints públicos, autenticados con IAM y cifrados con TLS. Y los datos son públicos: la barrera aquí es IAM, no la red."
+
+### ¿Por qué el módulo `network` sigue existiendo con el NAT apagado?
+
+**Respuesta corta:** "Por herencia. Existía para SageMaker Studio, que sí corría dentro de la VPC y llegaba a S3 por el endpoint. PR-052 quitó SageMaker y el módulo se quedó sin consumidores. Con `enable_internet = false` quedan la VPC, las subredes, las tablas de rutas y el endpoint Gateway de S3, que cuestan $0. No lo necesitamos y `roadmap-ml.md` tampoco lo usa, así que se retira (ver pendientes)."
+
+### ¿Qué son bandit y Trivy en el CI?
+
+**Respuesta corta:** "Son jobs del CI (`.github/workflows/ci.yml`), no hooks de pre-commit. Bandit revisa el código Python sin ejecutarlo y bloquea; Trivy revisa la configuración de Terraform y solo reporta a la pestaña Security de GitHub."
+
+- **Bandit** (`python-security`): busca contraseñas en el código, `shell=True`, `/tmp`, `pickle`, etc. Encontró 5 cosas y las 5 eran falsos positivos (el nombre de un secreto confundido con una contraseña, y rutas `/tmp`, que en Lambda y Glue son el único disco escribible). Cada una tiene su `# nosec` con la razón al lado.
+- **Trivy** (`tf-security-trivy`): el escáner de Aqua en modo `config` sobre `terraform/`. No bloquea porque nadie ha medido aún cuántos hallazgos da. Va en su propio job porque una versión mal fijada tumbó el job entero y checkov nunca corrió.
+- El pre-commit solo tiene ruff, `terraform_fmt`, nbstripout y limpieza de espacios. Ninguno busca tokens filtrados en el historial de git; lo que protege el token es el diseño (nunca está en el código). gitleaks sería el complemento.
+
+### ¿Por qué hay secretos guardados en AWS?
+
+**Respuesta corta:** "Secrets Manager guarda el token de scrape.do (y hoy también el bucket de datos, ver pendientes). En el código acabaría en un repo público; en variables de entorno de la Lambda se vería en la consola. En Secrets Manager se rota sin volver a desplegar, y así lo roté el 2026-11-26. La política IAM está acotada a ese único secreto. El fetch de Uruguay no tiene acceso a ningún secreto."
+
+### ¿Qué es Checkov?
+
+**Respuesta corta:** "Un analizador estático de infraestructura como código: lee el Terraform y lo compara con cientos de reglas, por ejemplo 'este bucket no usa una llave KMS propia'. En el CI bloquea, pero con baseline: `terraform/.checkov.baseline` guarda los hallazgos aceptados cuando se creó el job y solo falla con hallazgos nuevos. Es un trinquete, igual que la cobertura mínima."
+
+### Preguntas de jurado
+
+#### ¿Qué puede hacer un atacante que robe el rol de la Lambda de fetch?
+
+**Respuesta corta:** "Poco, y nada irreversible. Puede leer y escribir el bronce de Uruguay (`uy/raw/`) y el manifiesto de DynamoDB, y escribir en su propio log. No puede borrar (no tiene `DeleteObject` ni `DeleteItem`, y el Deny del bucket se lo negaría igual), no ve plata, oro ni Santa Lucía, no lee el token de scrape.do y no toca IAM."
+
+- **El riesgo real es la integridad, no la confidencialidad**, porque los datos son públicos: sobrescribir el bronce con resultados falsos, o marcar días en el manifiesto como ya descargados para que nunca se vuelvan a pedir.
+- **Lo que lo limita:** el bucket tiene versionado y guarda una versión anterior para siempre (el bronce original se recupera); el manifiesto tiene PITR y protección contra borrado; el gate de Great Expectations frena datos con forma o rango absurdos antes del oro.
+- **Lo que no cubre:** un resultado falso pero plausible pasaría el gate, y no hay tope para llenar `uy/raw/` de basura y subir la factura.
+
+#### ¿Por qué no hay KMS propio en los buckets?
+
+**Respuesta corta:** "Porque SSE-S3 ya cifra en reposo con AES-256 y los datos son públicos. Una llave propia cuesta $1 al mes más las llamadas, agrega una tercera puerta de permisos encima de IAM y Lake Formation, y si la llave se borra o su política queda mal, los datos se pierden. Está aceptado a propósito en el baseline de checkov (`CKV_AWS_145`) y escrito en el `checkov:skip` del manifiesto."
+
+- Una llave propia compra control de acceso separado del de S3, auditoría de cada descifrado y poder destruir los datos borrando la llave. La pondría el día que haya datos personales (por eso `DET_INVALIDAS` nunca se descarga) o un requisito de cumplimiento.
+
+#### ¿Por qué no separaste dev y prod en dos cuentas?
+
+**Respuesta corta:** "Porque dos cuentas es el mejor diseño, pero lo dejé para cuando haya razón para pagarlo (`DoD.md` §4, roadmap L1). El foco del proyecto es calidad de datos y MLOps, soy una sola persona y los datos son públicos. En su lugar: `terraform plan` antes de cada `apply`, `validate` y checkov en el CI, tests con moto, dry runs en la nube, corridas locales y el canary."
+
+- **La debilidad honesta:** los cambios de permisos se prueban en prod. PR-042.1 necesitó tres arreglos en una noche porque un permiso no se ve hasta que una corrida real lo usa; una cuenta dev lo habría atrapado antes.
+- **Qué la haría necesaria:** una segunda persona, datos personales, o querer medir aparte el costo del entrenamiento de ML.
+
+### Pendientes de la parada
+
+- **Retirar el módulo `network`.** No tiene consumidores desde PR-052 (se fue SageMaker) y cuesta $0, pero es infraestructura que nadie usa y que hay que explicar. PR chico: quitar `module "network"`, sus variables (`enable_internet`, zonas) y el módulo; el plan debería mostrar solo destroys de la VPC, subredes, tablas de rutas, asociaciones y el endpoint de S3. Marcar `vpc-separation.md` como histórico o borrarlo.
+- **Sacar el bucket de datos de Secrets Manager.** Un nombre de bucket no es un secreto, y Terraform ya lo pasa como `PARTITIONED_BUCKET` (variable de entorno de la Lambda, argumento de los jobs de Glue). El extractor lo ignora y lee el secreto; el transformer lo usa como respaldo. Al pasarlos a la variable, el rol de Glue del transformer pierde `secretsmanager:GetSecretValue`: hoy puede leer el token de scrape.do sin necesitarlo, porque el secreto es un solo JSON. Orden: (1) PR de código + Terraform, (2) desplegar y ver una corrida verde del jueves, (3) yo borro a mano del JSON la clave del bucket y la del bucket simple ya retirado. Si borro la clave antes de desplegar, el extractor actual se cae.
