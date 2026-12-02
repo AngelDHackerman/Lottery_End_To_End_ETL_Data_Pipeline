@@ -449,6 +449,85 @@ crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
 - **¿Vale la pena repararlo?** El costo de tocar Santa Lucía no está en la factura: corre una vez por semana, así que cada cambio se prueba con un jueves real (que puede chocar con Cloudflare), y Lake Formation castiga los cambios de permisos. No reescribirlo a la manera de Uruguay; solo arreglos puntuales.
 - **Para la entrevista:** la v1 usó el patrón estándar, medí dónde dolía y la v2 cambió solo eso. Lo que no cambió, como CTAS, también se defiende.
 
+### Diagrama: herramientas y flujo de cada país
+
+Flechas sólidas: el orden de los pasos dentro de cada máquina de estados. Punteadas: datos que se leen o escriben, y alertas. Naranja es Lambda, violeta Glue, azul Athena, verde S3 y el catálogo, rosa Step Functions y rojo las alertas. Las cajas de S3 de cada país son prefijos del mismo bucket de datos.
+
+```mermaid
+flowchart TB
+  subgraph SL["🇬🇹 Santa Lucía · una vez por semana"]
+    slTrig["EventBridge Rule<br/>cron en UTC · jueves 18:00"]:::trigger
+    slSfn{{"Step Functions<br/>lottery-etl-pipeline-prod"}}:::sfn
+    slExt["Lambda extractor<br/>zip + layer"]:::lambda
+    slProxy["scrape.do<br/>proxy por Cloudflare"]:::ext
+    slGlue["Glue Python Shell<br/>transform · 1 DPU · Python 3.9"]:::glue
+    slCrawl["2 Glue Crawlers en Parallel<br/>polling de LastCrawl.MessagePrefix"]:::glue
+    slDQ["Glue 5.0 · gate de GX<br/>instala GX desde PyPI"]:::glue
+    slGold["Map × 7 tablas · concurrencia 3<br/>Lambda prepare → Athena CTAS<br/>→ Lambda promote → retire<br/>cada tabla se publica sola"]:::athena
+    slRaw[("S3 raw/")]:::s3
+    slSilver[("S3 silver/")]:::s3
+    slCat[("Glue Catalog<br/>lottery_santalucia_db<br/>esquema del crawler")]:::cat
+    slGoldS3[("S3 gold/")]:::s3
+
+    slTrig --> slSfn --> slExt --> slGlue --> slCrawl --> slDQ --> slGold
+    slExt -. HTTP .-> slProxy
+    slExt -. escribe .-> slRaw
+    slGlue -. Parquet .-> slSilver
+    slCrawl -. registra particiones .-> slCat
+    slGold -. escribe .-> slGoldS3
+  end
+
+  subgraph UY["🇺🇾 Uruguay · todas las noches"]
+    uyTrig["EventBridge Scheduler<br/>23:30 America/Montevideo"]:::trigger
+    uySfn{{"Step Functions<br/>lottery-uy-pipeline-prod"}}:::sfn
+    uyIn["Defaults + CheckInput<br/>dry_run debe ser booleano"]:::sfn
+    uyFetch["Lambda fetch<br/>zip · Python 3.12 · HTTP directo"]:::lambda
+    uyDdb[("DynamoDB<br/>manifiesto con<br/>escrituras condicionales")]:::ddb
+    uySil["Lambda silver<br/>imagen de ECR · pyarrow"]:::lambda
+    uyDQ["Glue 5.0 · gate de GX<br/>wheels ya empaquetadas"]:::glue
+    uyChoice{"¿dry run?"}:::sfn
+    uyDone(["DryRunDone<br/>no escribe nada"]):::sfn
+    uyGold["Lambda gold<br/>6 Athena CTAS → cuenta filas<br/>→ swap de las 6 juntas<br/>todo o nada"]:::athena
+    uyRaw[("S3 uy/raw/")]:::s3
+    uySilS3[("S3 uy/silver/")]:::s3
+    uyCat[("Glue Catalog · lottery_uy_db<br/>tablas en Terraform<br/>particiones proyectadas · sin crawler")]:::cat
+    uyGoldS3[("S3 uy/gold/")]:::s3
+
+    uyTrig --> uySfn --> uyIn --> uyFetch --> uySil --> uyDQ --> uyChoice
+    uyChoice -- sí --> uyDone
+    uyChoice -- no --> uyGold
+    uyFetch -. estado de cada key .-> uyDdb
+    uySil -. años pendientes .-> uyDdb
+    uyFetch -. escribe .-> uyRaw
+    uySil -. Parquet .-> uySilS3
+    uyCat -. proyecta sobre .-> uySilS3
+    uyGold -. escribe .-> uyGoldS3
+  end
+
+  subgraph SH["Compartido"]
+    cw["CloudWatch<br/>14 alarmas · 9 SL + 5 UY"]:::alert
+    sns["SNS loteria-alerts-prod<br/>→ correo"]:::alert
+  end
+
+  slDQ -. falla: publica directo .-> sns
+  slSfn -. ejecución fallida .-> cw
+  uySfn -. falla · dead-man · EMF .-> cw
+  cw --> sns
+
+  classDef trigger fill:#fde68a,stroke:#b45309,color:#000
+  classDef sfn fill:#fbcfe8,stroke:#be185d,color:#000
+  classDef lambda fill:#fed7aa,stroke:#c2410c,color:#000
+  classDef glue fill:#ddd6fe,stroke:#6d28d9,color:#000
+  classDef athena fill:#bfdbfe,stroke:#1d4ed8,color:#000
+  classDef s3 fill:#bbf7d0,stroke:#15803d,color:#000
+  classDef cat fill:#d1fae5,stroke:#047857,color:#000
+  classDef ddb fill:#c7d2fe,stroke:#4338ca,color:#000
+  classDef alert fill:#fecaca,stroke:#b91c1c,color:#000
+  classDef ext fill:#e5e7eb,stroke:#4b5563,color:#000
+```
+
+- **Dónde se ven las diferencias:** el disparador (regla en UTC contra Scheduler con zona horaria), el transform (Glue Python Shell contra Lambda), el registro de la plata (crawlers con polling contra particiones proyectadas, sin paso de crawler) y la publicación del oro (tabla por tabla contra las seis juntas). El motor del oro es el mismo: Athena CTAS. Solo Uruguay tiene manifiesto en DynamoDB y dry run.
+
 ### Pendientes de la parada
 
 - **Orden propuesto para Santa Lucía:** (1) el oro todo o nada, porque es el único defecto que puede servir datos incorrectos sin que nadie se entere, y la lógica ya está probada en `sorteos.core.gold`; (2) medir particiones proyectadas en lugar de crawlers (pendiente 2a de la Parada 3): si se puede, se van los crawlers, el polling y sus permisos; (3) dejar Glue Python Shell, porque pasarlo a Lambda ahorra centavos y 15 segundos.
