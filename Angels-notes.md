@@ -426,10 +426,10 @@ crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
 
 ### ¿Por qué Guatemala corre una vez por semana y Uruguay todas las noches?
 
-**Respuesta corta:** "Por el ritmo de cada fuente. Santa Lucía sortea una vez por semana y su sitio solo muestra el último sorteo; correr más seguido no trae nada. Uruguay sortea todos los días, la Nocturna termina cerca de las 21:20 y su HTML sale 3 a 13 minutos después, de ahí las 23:30 (D16)."
+**Respuesta corta:** "Por el ritmo de cada fuente. Santa Lucía sortea una vez por semana, así que correr más seguido no trae nada nuevo. Uruguay sortea todos los días, la Nocturna termina cerca de las 21:20 y su HTML sale 3 a 13 minutos después, de ahí las 23:30 (D16)."
 
 - **Por qué jueves:** después del sorteo del sábado el sitio queda días detrás de la Waiting Room de Cloudflare. El jueves es el punto tranquilo de la semana.
-- **El riesgo distinto:** el sitio de Uruguay guarda el histórico, así que lo que llega tarde se pide la noche siguiente. El de Guatemala no tiene archivo en línea, así que una semana fallida es un punto único de falla.
+- **El riesgo distinto:** el sitio de Uruguay guarda más de 20 años, así que lo que llega tarde se pide la noche siguiente. loteria.org.gt guarda cada sorteo unos 6 meses (prociegosysordos.org.gt, solo un mes), y pasado ese plazo se pierde para siempre. Una semana fallida se recupera a mano con el id del sorteo (`lottery_number`) dentro de esa ventana; el riesgo real es que nadie se entere en 6 meses.
 
 ### ¿Por qué Santa Lucía usa Glue, crawlers y CTAS, y Uruguay otra cosa?
 
@@ -531,3 +531,121 @@ flowchart TB
 ### Pendientes de la parada
 
 - **Orden propuesto para Santa Lucía:** (1) el oro todo o nada, porque es el único defecto que puede servir datos incorrectos sin que nadie se entere, y la lógica ya está probada en `sorteos.core.gold`; (2) medir particiones proyectadas en lugar de crawlers (pendiente 2a de la Parada 3): si se puede, se van los crawlers, el polling y sus permisos; (3) dejar Glue Python Shell, porque pasarlo a Lambda ahorra centavos y 15 segundos.
+
+## Parada 8 — Observabilidad (2026-12-01)
+
+### ¿Qué alarmas tenemos para las dos loterías?
+
+**Respuesta corta:** "14 alarmas de CloudWatch, 9 de Santa Lucía y 5 de Uruguay, todas al mismo tópico SNS `loteria-alerts-prod`, que llega a mi correo. Unas avisan cuando algo falla y otras cuando la corrida sale verde pero algo está mal: no corrió, falta un sorteo o hay filas en cuarentena."
+
+**Santa Lucía (9)**, en `terraform/modules/observability/alarms.tf`:
+
+| Alarma | Qué mira | Qué significa |
+|---|---|---|
+| `loteria-sfn-execution-failed-prod` | `AWS/States` ExecutionsFailed | la ejecución falló |
+| `loteria-sfn-no-success-7d-prod` | `AWS/States` ExecutionsSucceeded, 7 días | dead-man: ninguna corrida exitosa |
+| `loteria-extractor-errors-prod` | `AWS/Lambda` Errors | falló la Lambda extractor |
+| `loteria-glue-transform-failed-prod` | `AWS/States` ServiceIntegrationsFailed | falló el job de transform |
+| `loteria-crawler-start-failed-prod` | `AWS/States` ServiceIntegrationsFailed | un crawler de plata no pudo arrancar |
+| `loteria-scrapedo-failed-prod` | `Loteria/Pipeline` ScraperHttpErrors | scrape.do respondió algo distinto de 200 (401, 402, 429 o 5xx) |
+| `loteria-quarantined-unrecognised-prod` | filtro de métrica sobre los logs de Glue | el parser mandó a cuarentena líneas que no reconoce; la corrida sale verde |
+| `loteria-quarantine-write-failed-prod` | filtro de métrica sobre los logs de Glue | no se pudo escribir en `quarantine/` |
+| `loteria-gold-retention-failed-prod` | filtro de métrica sobre los logs del gold-purge | `RetireGold` falló; el `Catch` se lo traga, así que solo el log lo ve |
+
+**Uruguay (5)**, en `terraform/uy/alarms.tf` y `terraform/uy/pipeline.tf` (runbook: `docs/runbooks/UY-045-alarmas.md`):
+
+| Alarma | Qué mira | Sin dato |
+|---|---|---|
+| `lottery-uy-pipeline-prod-failed` | ExecutionsFailed + ExecutionsTimedOut | no alarma |
+| `lottery-uy-pipeline-prod-no-success-2d` | ExecutionsSucceeded, 2 días (dead-man) | **sí alarma** |
+| `lottery-uy-open-draw-gaps-prod` | EMF `OpenDrawGaps` ≥ 1 en 26 h | no alarma |
+| `lottery-uy-silver-quarantine-prod` | EMF `SilverQuarantineRows` ≥ 1 en 26 h | no alarma |
+| `lottery-uy-fetch-errors-prod` (el canario de UY) | EMF `FetchErrors` ≥ 1 en 26 h | no alarma |
+
+- **Además de las 14:** la regla de EventBridge `loteria-crawler-failed-prod` avisa a SNS cuando un crawl termina `Failed` (`startCrawler` no espera al crawl, así que ninguna alarma lo ve); el gate de GX de Santa Lucía publica en SNS desde la máquina; y el **canario de GitHub Actions** (`.github/workflows/scraper-canary.yml`) corre los miércoles, un día antes del pipeline, comprueba que el sitio de Guatemala siga teniendo la forma que espera el extractor y abre un issue si no.
+- **Pulso o estado:** las de "falló" vuelven a `OK` solas, así que la señal es el correo. Las tres EMF de Uruguay son de estado: quedan en `ALARM` hasta que una noche publique 0.
+
+### ¿Qué es un widget y cuáles tenemos?
+
+**Respuesta corta:** "Un widget es un panel de un dashboard de CloudWatch: un gráfico, un número, un texto o una consulta de logs. Hay un solo dashboard, `loteria-pipeline-prod`, y es de Santa Lucía, con 17 widgets. Uruguay no tiene dashboard: se vigila con sus alarmas y su runbook."
+
+| Grupo | Widgets |
+|---|---|
+| Texto | la cabecera: el ritmo de las corridas y qué mirar primero |
+| Ejecuciones | corridas por día (exitosas, fallidas, abortadas, vencidas) · duración por corrida · últimos 28 días (cuentas, p50 y p90) |
+| Por paso | fallas por integración (Lambda, Glue, crawlers, Athena) · duración promedio de cada una |
+| Lambdas | extractor: invocaciones, errores y throttles · extractor: duración promedio, p95 y máxima · gold-purge (7 llamadas por corrida) |
+| Athena (`lottery-wg`) | bytes escaneados · tiempos de motor, cola y planificación · resultado de las consultas |
+| Proxy | códigos de respuesta de scrape.do (un `SEARCH` por `StatusCode`) más la serie de la alarma |
+| El activo | objetos por capa · bytes por capa (los publica `object-count`) |
+| Logs | Logs Insights: últimas líneas estructuradas del transform · errores y tracebacks |
+
+### ¿Qué es el dead-man y qué pasa con las alarmas cuando no hay dato?
+
+**Respuesta corta:** "El dead-man es una alarma que suena cuando falta la señal de que todo anda bien, como el pedal del maquinista de tren. Mira `ExecutionsSucceeded`, que un día sin corridas no publica 0: no publica nada. Por eso el dead-man trata la falta de dato como falla (`breaching`), y las alarmas de falla la tratan como 'todo bien' (`notBreaching`)."
+
+- **Con el valor por defecto (`missing`)** el dead-man nunca sonaría: justo el caso que busca no produce dato.
+- **Santa Lucía, 7 días:** el roadmap pedía 8, pero CloudWatch no acepta una ventana de más de 7 días (`period × evaluation_periods ≤ 604.800 s`). Con una corrida semanal hay exactamente una exitosa en cualquier ventana de 7 días, así que no da falsos positivos. Si se pierde un jueves, suena unas 6 horas después.
+- **Uruguay, 2 días:** dos cubetas diarias sin éxito. Una sola puede quedar vacía en una noche normal, porque su borde (medianoche UTC) cae cerca de la corrida (02:30 UTC); dos seguidas, no.
+- **Las métricas EMF de Uruguay publican un 0 cada noche real:** ese 0 separa "todo bien" de "no corrió". La noche que no corrió es asunto del dead-man.
+
+### ¿Por qué el dead-man no mira cada hora, ni cada 6, ni cada 24?
+
+**Respuesta corta:** "El dead-man de Uruguay sí mira cubetas de 24 horas: dos cubetas diarias. Lo que va por hora son las otras alarmas de Uruguay. CloudWatch evalúa toda alarma cada minuto, más o menos; el `period` no dice cada cuánto se revisa, sino de qué tamaño es cada cubeta de datos."
+
+| Alarma | Cubeta | Cuántas mira | Por qué |
+|---|---|---|---|
+| dead-man de UY | 24 h | 2, las dos vacías | una sola cubeta podría quedar vacía en una noche normal |
+| dead-man de SL | 24 h | 7, las siete vacías | el tope de CloudWatch es 7 días |
+| las 3 EMF de UY | 1 h | 26, basta una en ≥ 1 | el dato llega una vez por noche; 26 h lo mantienen a la vista hasta que llega el siguiente |
+| `failed` de UY | 1 h | 1 | es un pulso: la señal es el correo |
+
+- **Por qué hora y no 24 h en las EMF:** con cubetas de 1 hora, una noche limpia apaga la alarma unas dos horas después (lo dice el comentario de `terraform/uy/alarms.tf`). Con cubetas de 24 h, la alarma se movería al ritmo de la cubeta diaria, alineada a la medianoche UTC y no a la corrida. Cubetas de 6 h también funcionarían; la hora da más resolución al mismo precio, porque una alarma se cobra por alarma, no por cubeta.
+
+### ¿Qué son las métricas EMF y qué es PutMetricData?
+
+**Respuesta corta:** "`PutMetricData` es la API de CloudWatch para publicar una métrica propia: una llamada de red con su permiso IAM, que se cobra y puede fallar. EMF (Embedded Metric Format) es imprimir una línea JSON con un bloque `_aws` en el log de la Lambda; CloudWatch Logs la lee y la convierte en métrica sola."
+
+- **Santa Lucía usa `PutMetricData`** en los códigos de scrape.do (`src/loteria/common/metrics.py`) y en `object-count`, y **filtros de métrica** sobre los logs para tres alarmas (cuentan un texto como `GOLD_RETENTION_FAILED`).
+- **Uruguay usa EMF** (`src/sorteos/core/metrics.py`, namespace `Loteria/UY`): fetch publica `FetchRequests` y `FetchErrors`; silver, `OpenDrawGaps` y `SilverQuarantineRows`. Un dry run no publica nada.
+- **Detalle:** la línea se escribe con `print()` y no con `logging`, porque el handler de logging de Lambda le antepone el nivel y el request id, y CloudWatch ya no la reconoce.
+
+### ¿Qué es `lottery-object-count-prod` y para qué sirve?
+
+**Respuesta corta:** "Una Lambda que corre cada hora, cuenta los objetos y los bytes de `raw/`, `silver/` y `gold/` y los publica en `Loteria/Pipeline` con la dimensión `Layer`. Todas las otras métricas miden la ejecución; esta mide el activo. Una corrida verde que no agregó nada solo se ve como una línea plana en `raw/`."
+
+- **Por qué hace falta:** las métricas gratis de S3 (`NumberOfObjects`) son por bucket, no por prefijo, y las tres capas viven en el mismo bucket.
+- **Por qué cada hora:** el repo no lo justifica. Es barato (3 LIST por corrida, menos de un centavo al mes), pero para un pipeline semanal una vez al día alcanzaría.
+- Runbook: `docs/runbooks/PR-027-object-count.md`.
+
+### ¿Por qué `object-count` solo cuenta los prefijos de Santa Lucía?
+
+**Respuesta corta:** "Porque se construyó en PR-027, antes de que Uruguay estuviera en la nube, y lee una lista fija de prefijos (`LAYER_PREFIXES = raw/,silver/,gold/`). Uruguay vive en `uy/raw/`, `uy/silver/` y `uy/gold/`, fuera de esos prefijos a propósito (D24): así ninguna pieza de Santa Lucía que lista un prefijo entero toca los ~21.000 objetos de Uruguay."
+
+- **La regla de la Fase 5:** ningún recurso de Santa Lucía cambia por Uruguay. Agregar `uy/` a la Lambda era tocar Santa Lucía.
+- **Uruguay mide su activo de otra forma:** el manifiesto en DynamoDB y `draw_gaps`, que compara contra los sorteos esperados. Eso dice más que contar objetos: un hueco `open` es un sorteo concreto que falta.
+- **Agregarlo sería fácil:** sumar los tres prefijos de `uy/` a `LAYER_PREFIXES`. Con ~21.000 objetos son unas 22 LIST por hora, centavos al mes.
+
+### ¿Cómo te enteras de que el pipeline no corrió, si no hubo error?
+
+**Respuesta corta:** "Con un dead-man: una alarma sobre `ExecutionsSucceeded` que trata la falta de dato como falla. Suena si no hubo ninguna corrida exitosa en 7 días en Guatemala o en 2 días en Uruguay. Cubre el caso en que nada falla porque nada pasó: el schedule apagado, el rol sin permiso o un cron mal escrito. Para 'corrió pero no trajo nada', Uruguay publica un 0 cada noche y Santa Lucía tiene `object-count`, donde se ve como una línea plana."
+
+### ¿Por qué EMF y no PutMetricData?
+
+**Respuesta corta:** "Porque en una Lambda, EMF es solo imprimir una línea: no hay llamada de red, ni permiso IAM, ni dependencia, y no puede romper la corrida que observa. Con `PutMetricData`, un throttle o un permiso faltante se vuelven una excepción; en Santa Lucía tuve que envolverla para que nunca falle. Además la línea queda en el log, así que el número de cada noche se puede buscar en Logs Insights. Santa Lucía usa `PutMetricData` porque se construyó antes, y no lo migré porque funciona."
+
+### ¿Cuántas alarmas falsas tuviste y qué cambiaste por eso?
+
+**Respuesta corta:** "Ninguna. Todas las alertas que recibí fueron reales: casi todas del canario de GitHub Actions, que avisa un día antes cuando el sitio de Guatemala cambia. Las que llegaron de producción fueron un par de veces en que no vi el correo del canario a tiempo y el error llegó al jueves. No se perdió ningún dato: los sorteos de Santa Lucía siguen publicados unos 6 meses en loteria.org.gt (después se pierden para siempre) y Uruguay tiene más de 20 años de registros."
+
+- **El historial del canario:** falló el 2026-09-02, el 2026-09-09 y el 2026-09-23, las veces que cambió el perfil del proxy que acepta Cloudflare. Desde el 2026-09-30, todas sus corridas salieron bien.
+- **Lo que sí me dolió fueron los silencios, y cada uno cambió el diseño:**
+  1. La carrera de los crawlers (PR-026.1): corrida verde, oro sin el último sorteo. Se arregló con el polling de `MessagePrefix`.
+  2. `startCrawler` no espera al crawl, así que un crawl fallido no se veía. Se agregó la regla de EventBridge.
+  3. La cuarentena de Uruguay (UY-045): la Lambda silver respondía `ok: false`, pero nadie lo miraba. De ahí salieron las alarmas EMF.
+  4. La Waiting Room de Cloudflare responde 200, así que la alarma de scrape.do no la ve. Sigue siendo un punto ciego; el canario lo cubre en parte.
+- **Lo que se diseñó para no tener alarmas falsas:** dead-man de 7 días (uno diario estaría en alarma 6 días de cada 7), dos cubetas en Uruguay en lugar de una, ventana de 26 horas, sin `ok_actions` (cada falla mandaría dos correos) y ningún filtro de métrica sobre `/aws-glue/crawlers`, porque ese grupo de logs es de toda la cuenta.
+
+### Pendientes de la parada
+
+- **Crear el dashboard de Uruguay** con sus widgets: ejecuciones por noche (exitosas, fallidas, vencidas) y duración, duración por paso (fetch, silver, GX, oro), las cuatro métricas EMF (`FetchRequests`, `FetchErrors`, `OpenDrawGaps`, `SilverQuarantineRows`), las Lambdas (invocaciones, errores, duración), Athena de `lottery-uy-wg` y una consulta de Logs Insights sobre los reportes de la noche. Decidir ahí si el activo de Uruguay se mide sumando `uy/` a `object-count` o si alcanza con las métricas EMF.
