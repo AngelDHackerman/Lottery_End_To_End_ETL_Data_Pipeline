@@ -3,6 +3,9 @@
 Qué significa cada correo, qué mirar primero y cómo se apaga. Todas publican en el tópico
 `loteria-alerts-prod`, el mismo de Santa Lucía.
 
+Para ver las últimas 14 noches de un vistazo (cuentas, duración por paso, alarmas), está el
+dashboard `lottery-uy-pipeline-prod` de CloudWatch (UY-046).
+
 | Alarma | Suena cuando | La ejecución |
 |---|---|---|
 | `lottery-uy-pipeline-prod-failed` (UY-043.3) | una ejecución falló o se pasó de la hora | `FAILED` / `TIMED_OUT` |
