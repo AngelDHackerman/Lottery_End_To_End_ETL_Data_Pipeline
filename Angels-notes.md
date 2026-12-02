@@ -724,3 +724,66 @@ flowchart TB
 
 - **Retirar el módulo `network`.** No tiene consumidores desde PR-052 (se fue SageMaker) y cuesta $0, pero es infraestructura que nadie usa y que hay que explicar. PR chico: quitar `module "network"`, sus variables (`enable_internet`, zonas) y el módulo; el plan debería mostrar solo destroys de la VPC, subredes, tablas de rutas, asociaciones y el endpoint de S3. Marcar `vpc-separation.md` como histórico o borrarlo.
 - **Sacar el bucket de datos de Secrets Manager.** Un nombre de bucket no es un secreto, y Terraform ya lo pasa como `PARTITIONED_BUCKET` (variable de entorno de la Lambda, argumento de los jobs de Glue). El extractor lo ignora y lee el secreto; el transformer lo usa como respaldo. Al pasarlos a la variable, el rol de Glue del transformer pierde `secretsmanager:GetSecretValue`: hoy puede leer el token de scrape.do sin necesitarlo, porque el secreto es un solo JSON. Orden: (1) PR de código + Terraform, (2) desplegar y ver una corrida verde del jueves, (3) yo borro a mano del JSON la clave del bucket y la del bucket simple ya retirado. Si borro la clave antes de desplegar, el extractor actual se cae.
+
+## Parada 10 — Terraform (2026-12-02)
+
+### ¿Por qué el estado vive en S3 con un lock en DynamoDB?
+
+**Respuesta corta:** "Porque el estado es el archivo donde Terraform anota qué recurso de AWS corresponde a cada bloque del código, y no puede depender de una máquina. El estado viejo vivía en mi laptop, estaba en `.gitignore` y se perdió al cambiar de máquina: en PR-004 hubo que reconstruirlo con `terraform import`, 62 recursos. En S3 tiene versionado (puedo volver a la versión anterior), cifrado, acceso público bloqueado y `prevent_destroy`."
+
+- **El lock** es un candado. Antes de tocar el estado, Terraform escribe una fila en la tabla `loteria-tf-locks` (quién, desde cuándo, qué operación). Si otro proceso corre `plan` o `apply` sobre el mismo estado, encuentra la fila y se detiene con `Error acquiring the state lock`. Al terminar, la borra. Así dos procesos no escriben el mismo archivo a la vez.
+- Desde Terraform 1.10 el backend S3 puede guardar el candado en el mismo bucket (`use_lockfile = true`) y `dynamodb_table` quedó obsoleto. La tabla sigue funcionando, pero ya no es la forma recomendada (ver pendientes).
+
+### ¿Por qué se fija `key = main/` y por qué Uruguay nunca se inicializa con `../backend.hcl`?
+
+**Respuesta corta:** "La `key` es la ruta del archivo de estado dentro del bucket: un bucket, un archivo por stack (`main/` para Santa Lucía, `uy/` para Uruguay), y cada stack solo ve el suyo. `../backend.hcl` es la configuración de Santa Lucía y trae `key = main/...`. Lo que pasa por `-backend-config` reemplaza al `backend.tf`, así que Uruguay abriría el estado de Santa Lucía, vería decenas de recursos que no están en su código y planearía destruirlos todos."
+
+- `make uy-tf-init` se niega si `terraform/uy/backend.hcl` contiene `main/` y pasa `key=uy/terraform.tfstate` al final, porque en Terraform gana el último.
+- `make uy-tf-plan` se niega si el plan destruye o reemplaza algo: ese stack solo agrega.
+
+### ¿Qué es bootstrap y por qué tiene su propio estado local?
+
+**Respuesta corta:** "Bootstrap es el stack chiquito que crea el bucket del estado y la tabla del lock; se corre una vez por cuenta. Su estado es local por el huevo y la gallina: no puede guardarse en un bucket que él mismo crea."
+
+- **La parte honesta:** ese archivo local tiene el mismo riesgo que el estado que ya perdí: está solo en mi laptop, en `.gitignore`, sin copia. Perderlo cuesta poco (son 2 recursos con `prevent_destroy`; `make bootstrap` fallaría sin romper nada y se arregla importando esos 2), pero se puede evitar (ver pendientes).
+
+### ¿Qué son los "data sources diferidos"?
+
+**Respuesta corta:** "Es el cambio fantasma de `gold_purge`. Un data source es un bloque `data` que lee algo en vez de crearlo, como el zip de la Lambda de oro y su hash, y normalmente se lee en el `plan`. Pero `module.orchestration` tiene `depends_on = [module.iam]`, y si un módulo depende de otro con cambios pendientes, sus data sources se difieren al `apply`. Entonces, cada PR que agrega algo a `module.iam` deja el hash como `(known after apply)` y el plan muestra una actualización de `gold_purge` que nadie pidió."
+
+- En el `apply` el hash sale igual y Terraform no toca la Lambda: el 2026-08-09 el plan dijo 3 cambios, el `apply` hizo 2 y `gold_purge` conservó su `CodeSha256`. El plan exagera; el número real es el del `apply`.
+- **La lección:** no todo lo que dice un plan es real. Se comprueba comparando el hash del zip local con el `CodeSha256` desplegado.
+
+### Preguntas de jurado
+
+#### ¿Por qué dos stacks y no uno?
+
+**Respuesta corta:** "Para que un error en uno no pueda tocar el otro. Uruguay se construyó con un `apply` casi diario mientras Santa Lucía corría en producción cada jueves. Con estados separados, el peor plan de Uruguay no puede destruir nada de Santa Lucía porque ni lo ve, y además `uy-tf-plan` rechaza cualquier destroy o replace. Los planes también son más chicos y rápidos."
+
+- **El costo:** el bucket de datos lo maneja Santa Lucía y Uruguay lo lee por nombre con un data source. La dependencia va en un solo sentido.
+- No son workspaces: un workspace es el mismo código con otro estado; aquí son dos códigos distintos.
+
+#### ¿Qué pasa si dos personas corren `apply` al mismo tiempo?
+
+**Respuesta corta:** "La segunda se detiene: el lock la frena con `Error acquiring the state lock` y le dice quién lo tiene y desde cuándo. El lock es por archivo de estado, así que Santa Lucía y Uruguay sí pueden correr a la vez."
+
+- Si un proceso muere, el candado se queda. Se libera con `terraform force-unlock <ID>`, solo después de confirmar que nadie está corriendo nada.
+- `make uy-deploy` aplica el plan guardado; si el estado cambió desde ese plan, Terraform se niega (`Saved plan is stale`).
+- El lock solo protege el estado: no impide que alguien cambie algo en la consola mientras corre un `apply`.
+
+#### ¿Cómo sabes que nadie cambió algo a mano en la consola?
+
+**Respuesta corta:** "Cada `terraform plan` compara el código con lo que hay en AWS, y por eso el criterio de cada PR es `No changes`. Si alguien cambió un recurso manejado por Terraform, el siguiente plan lo muestra; así aparecieron los grants de Lake Formation dados a mano por consola."
+
+- **Límite 1:** el plan solo mira recursos que están en el estado y atributos que el código declara. Lo creado a mano fuera de Terraform no aparece nunca; por eso hay una lista de cosas conocidas sin Terraform (los crawlers de `processed/`, las vistas de Athena).
+- **Límite 2:** solo se revisa cuando alguien corre `plan`. No hay detección automática entre planes porque el CI no tiene credenciales de AWS a propósito. Para saber quién hizo qué, está el historial de CloudTrail (90 días).
+- **Mejora posible:** un plan programado con `-detailed-exitcode` desde un rol de solo lectura vía OIDC. Choca con la decisión de que el CI no toque AWS.
+
+### Pendientes de la parada
+
+- **(a) Mover el lock de DynamoDB al bucket del estado (`use_lockfile = true`) y retirar la tabla `loteria-tf-locks`.** `dynamodb_table` está obsoleto desde Terraform 1.10 y usamos 1.15.7. Orden seguro, un paso por `apply`:
+  1. En `terraform/backend.tf` y `terraform/uy/backend.tf`, agregar `use_lockfile = true` **sin quitar** `dynamodb_table`: durante la transición Terraform toma los dos candados, así que nadie con una configuración vieja puede colarse. Subir `required_version` a `>= 1.10` en los dos stacks y correr `terraform init -reconfigure`.
+  2. Cuando los dos stacks ya corrieron así, quitar `dynamodb_table` de los dos `backend.tf` y de `backend.hcl.example`.
+  3. Quitar `aws_dynamodb_table.tf_locks` de bootstrap (no tiene `prevent_destroy`) y aplicar: se borra la tabla.
+  - **A revisar antes:** el candado es un archivo `<key>.tflock` junto al estado, y el bucket tiene versionado, así que cada `plan` deja una versión vieja y un delete marker. Son bytes, pero conviene una regla de ciclo de vida que expire las versiones viejas de `*.tflock` (no las del estado).
+- **(b) Mover el estado de bootstrap al bucket que él mismo creó.** Agregar a `terraform/bootstrap/` un `backend "s3"` con su propia key (por ejemplo `bootstrap/terraform.tfstate`) y `use_lockfile = true`, y correr `terraform init -migrate-state`. Así deja de existir un estado que vive solo en mi laptop. Hacerlo **después de (a)**, para que bootstrap ya no maneje la tabla. El riesgo que queda: si se perdiera el bucket, se pierde también el estado de bootstrap, pero el bucket tiene `prevent_destroy` y versionado, y en el peor caso son 2 recursos que se importan.
