@@ -367,3 +367,88 @@ crawlers de plata → RunSilverDQ ──pasa──→ PrepGold → BuildGold
 ### Pendientes de la parada
 
 - **Analizar la debilidad del oro de Santa Lucía:** cada una de sus 7 tablas se construye y se publica por separado (una iteración del Map por tabla, concurrencia 3) y nadie cuenta las filas antes del swap. Por eso puede publicar unas tablas y fallar en otras, con el oro mezclando dos semanas, o publicar una tabla vacía si el SQL tiene un bug. Uruguay ya lo resuelve: construye todas, las cuenta y solo después las cambia juntas. Evaluar si conviene llevar Santa Lucía a `sorteos.core.gold.Builder`.
+
+## Parada 7 — Orquestación (2026-12-01)
+
+### ¿Cuáles son las dos máquinas de estados?
+
+**Respuesta corta:** "Dos máquinas Standard de Step Functions. Santa Lucía: extractor → transform en Glue → los dos crawlers de plata en paralelo → gate de GX → oro con un Map de 7 CTAS. Uruguay: valida el input → fetch → silver → gate de GX → oro en una sola Lambda, salvo en un dry run. Cada paso espera al anterior, y una falla en cualquiera es la falla de la ejecución, con alarma."
+
+| Santa Lucía (`lottery-etl-pipeline-prod`) | Uruguay (`lottery-uy-pipeline-prod`) |
+|---|---|
+| `RunExtractorLambda`: reintenta solo errores de servicio y `ProxyRetryableError` | `Defaults`: `{}` se vuelve `{"dry_run": false}` |
+| `RunTransformerGlueJob`: Glue con `.sync` | `CheckInput`: solo deja pasar un booleano JSON (`bool("false")` es `True` en Python) |
+| `RunSilverCrawlers`: `Parallel`, una rama con polling por crawler | `Fetch`: si falla la función no se reintenta, para no volver a pedirle 400 páginas al sitio |
+| `RunSilverDQ`: GX sin reintento; si falla avisa por SNS y el oro no se construye | `Silver`: un reintento de cualquier error, porque es idempotente |
+| `PrepGold`: un `Pass` con las 7 keys de `sql/gold/` | `ValidateSilver`: GX con `.sync`, sin reintento |
+| `BuildGold`: Map (concurrencia 3) con prepare → CTAS → promote → retire | `GoldUnlessDryRun` → `BuildGold`: las 6 tablas, todas o ninguna |
+
+- **Dónde están:** Santa Lucía en `terraform/modules/orchestration/main.tf` (un `jsonencode`); Uruguay en `terraform/uy/pipeline.asl.json.tftpl`, una plantilla aparte para que un test la renderice sin AWS.
+- **Uruguay no tiene paso de crawler:** la plata usa particiones proyectadas (D31). Su tope es de una hora por ejecución.
+
+### ¿Por qué Santa Lucía usa una regla de EventBridge y Uruguay EventBridge Scheduler?
+
+**Respuesta corta:** "Porque una regla de EventBridge solo entiende UTC y Scheduler acepta una zona horaria. A Guatemala le da igual: es UTC−6 todo el año, así que `cron(0 18 ? * THU *)` siempre son las 12:00. Uruguay corre a las 23:30 de `America/Montevideo` (D27). Hoy no tiene horario de verano, pero si volviera, una regla fija en UTC se correría una hora y caería al día siguiente; Scheduler sigue a las 23:30 locales sin tocar nada."
+
+- **La regla de Santa Lucía es heredada:** venía del stack viejo y se importó en PR-012.
+- **Scheduler además** permite poner por schedule su rol, el input explícito (`{"dry_run": false}`) y la política de reintentos: cero, porque si una noche no arranca, la siguiente la recupera.
+
+### ¿Por qué el polling del crawler usa `LastCrawl.MessagePrefix` y no espera `State == READY`?
+
+**Respuesta corta:** "Porque `startCrawler` no tiene `.sync`: Step Functions sigue en cuanto Glue acepta la llamada. Y esperar `READY` no alcanza, porque justo después de arrancar el crawler todavía dice `READY`. Por eso guardo el `MessagePrefix` (el UUID del último crawl) antes de arrancar y solo doy el crawl por terminado cuando está `READY` y ese UUID cambió."
+
+- **El bug que cerró (PR-026.1):** los CTAS del oro corrían contra un catálogo que todavía no tenía la partición nueva. Sin error ni alarma, solo un oro sin el último sorteo.
+- **Las piezas:** `Baseline` (getCrawler antes) → `Start` (con `ResultPath = null` para no perder el baseline) → ciclo Wait de 30 s → `Get` → `Check` → `Verify` (que `LastCrawl.Status` sea `SUCCEEDED`, porque "terminó" no es "salió bien").
+- **Casos borde:** un crawler que nunca corrió no tiene `LastCrawl`, por eso se pregunta `IsPresent` antes de comparar. Tope de 30 × 30 s = 15 min; el peor caso medido fue 4m26s.
+
+### ¿Cómo se lanza el dry run de Uruguay?
+
+**Respuesta corta:** "`UY_DRY_RUN=1 make uy-sfn-run`. El script arranca una ejecución llamada `manual-dry-<timestamp>` con `{"dry_run": true}`, la consulta cada 10 segundos e imprime los reportes. Le pide páginas al sitio de verdad, pero no escribe nada y se salta el oro."
+
+- **Cuidado:** `make uy-sfn-run` sin la variable es una corrida real.
+- **Qué hace cada paso en dry run:** Fetch decide cada key como en una corrida real, pero escribe en un store y un manifiesto en memoria; Silver construye y reporta sin subir nada ni limpiar `PENDING#silver`; ValidateSilver sí corre sobre la plata existente (no escribe, pero se cobra); el oro se salta. No publica métricas.
+- **No lanzarlo cerca de las 23:30 de Montevideo:** el job de GX admite una corrida a la vez, así que haría fallar el `ValidateSilver` de esa noche.
+
+### ¿Por qué Step Functions y no Airflow (MWAA)?
+
+**Respuesta corta:** "Porque son dos pipelines lineales que llaman servicios de AWS. Step Functions los espera con `.sync`, no tiene servidores y cuesta centavos por transición. MWAA es un ambiente prendido 24/7 que cuesta cientos de dólares al mes, para orquestar unos minutos por noche."
+
+- **Además:** cada máquina tiene su rol IAM, vive en Terraform y deja un historial visual de cada ejecución.
+- **Cuándo ganaría Airflow:** muchos DAGs con dependencias entre sí, backfills por fecha con `catchup`, sensores. Aquí los backfills ya existen como targets de `make`.
+- **Lo que pago:** ASL es verboso. Lo compenso con tests que renderizan la definición y con la validación contra la API antes del apply.
+
+### ¿Qué pasa si dos ejecuciones se pisan?
+
+**Respuesta corta:** "Step Functions no lo impide, pero los pasos sí. En el peor caso falla una ejecución y llega el correo; no se corrompen datos. Solo pasa si alguien arranca una corrida a mano mientras corre la programada."
+
+- **Uruguay:** el manifiesto en DynamoDB usa escrituras condicionales, así que el que escribe segundo pierde y su Fetch falla (por eso DynamoDB y no SQLite en S3, D28). `PENDING#silver` solo se borra si su `rev` no cambió. El job de GX admite una corrida a la vez, así que la segunda falla en `ValidateSilver` y nunca llega al oro.
+- **Santa Lucía:** el transform de Glue admite una corrida a la vez, así que la segunda falla ahí. Un `startCrawler` sobre un crawler que ya corre da `CrawlerRunningException`, que no se reintenta. El extractor es idempotente porque las keys de `raw/` son deterministas.
+
+### ¿Por qué Guatemala corre una vez por semana y Uruguay todas las noches?
+
+**Respuesta corta:** "Por el ritmo de cada fuente. Santa Lucía sortea una vez por semana y su sitio solo muestra el último sorteo; correr más seguido no trae nada. Uruguay sortea todos los días, la Nocturna termina cerca de las 21:20 y su HTML sale 3 a 13 minutos después, de ahí las 23:30 (D16)."
+
+- **Por qué jueves:** después del sorteo del sábado el sitio queda días detrás de la Waiting Room de Cloudflare. El jueves es el punto tranquilo de la semana.
+- **El riesgo distinto:** el sitio de Uruguay guarda el histórico, así que lo que llega tarde se pide la noche siguiente. El de Guatemala no tiene archivo en línea, así que una semana fallida es un punto único de falla.
+
+### ¿Por qué Santa Lucía usa Glue, crawlers y CTAS, y Uruguay otra cosa?
+
+**Respuesta corta:** "Santa Lucía usa el patrón de manual de AWS (job de Glue, crawler, Athena), en parte heredado del stack viejo y elegido antes de tener mediciones. Uruguay se diseñó después, con lo que ese patrón costó. El cambio ganó corrección y simplicidad, no dinero: Santa Lucía cuesta centavos por semana. CTAS para el oro no fue un error, porque Uruguay también lo usa."
+
+| Pieza | Santa Lucía | Uruguay | Qué lo decidió en Uruguay |
+|---|---|---|---|
+| Transform | Glue Python Shell (Python 3.9) | Lambda en imagen de ECR (D29) | Datos diminutos; las dependencias pesan 222 MB, más que un zip (ver Parada 4) |
+| Registrar la plata | 2 crawlers + polling | Tablas en Terraform con particiones proyectadas (D31) | El crawler no evoluciona el esquema (PR-045) y obliga al polling |
+| Oro | CTAS, un Map con cada tabla por separado | **También CTAS**, una Lambda que publica las 6 juntas o ninguna (D35) | Santa Lucía puede publicar unas tablas y otras no |
+| GX | Glue 5.0, instala desde PyPI | Glue 5.0 con wheels ya empaquetadas (D20) | ~21 minutos de instalación por corrida |
+| Estado de la ingesta | ninguno | manifiesto en DynamoDB (D28) | ~21.000 keys y páginas cada noche |
+
+- **Por qué Santa Lucía quedó así:** el job, los crawlers y la máquina venían del stack viejo y se importaron (PR-004, PR-012), no se rediseñaron. Además es lo que enseñan la documentación y las certificaciones. Lo que lo pone en duda (3 MB de plata, crawlers que no evolucionan, 21 minutos de instalación) se midió después.
+- **Lo medido en prod (2026-12-01):** el transform tarda 15–18 s con 1 DPU; cada crawler unos 65 s; toda la plata de Santa Lucía son 252 objetos y 2,9 MB. En dinero, la elección no importa.
+- **Dónde sí costó:** en corrección y complejidad. Los crawlers trajeron la carrera del READY viejo (PR-026.1), la trampa del esquema (PR-045), 3–4 minutos de espera por corrida y roles con `ALTER`/`DROP` comodín en Lake Formation (por eso Uruguay tiene base propia, D25). El oro tabla por tabla puede mezclar dos semanas.
+- **¿Vale la pena repararlo?** El costo de tocar Santa Lucía no está en la factura: corre una vez por semana, así que cada cambio se prueba con un jueves real (que puede chocar con Cloudflare), y Lake Formation castiga los cambios de permisos. No reescribirlo a la manera de Uruguay; solo arreglos puntuales.
+- **Para la entrevista:** la v1 usó el patrón estándar, medí dónde dolía y la v2 cambió solo eso. Lo que no cambió, como CTAS, también se defiende.
+
+### Pendientes de la parada
+
+- **Orden propuesto para Santa Lucía:** (1) el oro todo o nada, porque es el único defecto que puede servir datos incorrectos sin que nadie se entere, y la lógica ya está probada en `sorteos.core.gold`; (2) medir particiones proyectadas en lugar de crawlers (pendiente 2a de la Parada 3): si se puede, se van los crawlers, el polling y sus permisos; (3) dejar Glue Python Shell, porque pasarlo a Lambda ahorra centavos y 15 segundos.
