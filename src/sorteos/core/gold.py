@@ -24,6 +24,16 @@ A generation is a UTC timestamp made here, never the execution's name: a retried
 gets a new one, so a CTAS never meets its own half-written folder (Athena refuses a location
 that is not empty), and generations sort by name.
 
+**Tables published before this module (PR-055.1).** Santa Lucía's gold was published by
+``loteria.gold.purge_and_load`` (PR-042), one table at a time, on ``run=<execution slug>``
+folders: lowercase letters, digits and ``_``. The Builder reads those too, so the first run
+over them is an ordinary run: the live slug becomes the rollback target, the other slugs are
+retired, and the next run retires the slug. It never makes one: a new generation is always a
+timestamp. Some of those tables are partitioned by ``year``; a gold table here never is (the
+CTAS has no ``partitioned_by``), so the swap drops the published table's partition entries,
+which would otherwise keep pointing at the old generation. What is not under ``run=`` (the
+pre-PR-042 flat layout) is never seen and never deleted.
+
 Knows no country and reads no file but the SQL: the clients are passed in, so the tests run it
 without AWS. Only the standard library is imported, so the Lambda's zip needs nothing else.
 """
@@ -44,6 +54,9 @@ logger = logging.getLogger(__name__)
 _FILE_RE = re.compile(r"^\d{2}_(gold_[a-z0-9_]+)\.sql$")
 _TABLE_RE = re.compile(r"^gold_[a-z0-9_]+$")
 _GENERATION_RE = re.compile(r"^\d{8}T\d{6}Z$")
+# A generation published by Santa Lucía's purge_and_load (PR-042): the execution name made
+# safe for a Glue table name. Read and retired, never made (see the module docstring).
+_LEGACY_GENERATION_RE = re.compile(r"^[a-z0-9_]{1,128}$")
 _RUN_PREFIX = "run="
 _PREVIOUS = "gold.previous_generations"
 # What a published table takes from the staging one. An allowlist (PR-042.3): GetTable returns
@@ -63,6 +76,7 @@ _STORAGE_KEYS = (
     "StoredAsSubDirectories",
 )
 _DONE = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
+_PARTITION_BATCH = 25  # BatchDeletePartition's limit per call
 
 
 class GoldError(RuntimeError):
@@ -123,13 +137,18 @@ def ctas(select: str, database: str, staging: str, location: str) -> str:
     )
 
 
+def is_generation(name: str) -> bool:
+    """A generation this module makes, or one Santa Lucía's PR-042 code made before it."""
+    return bool(_GENERATION_RE.match(name) or _LEGACY_GENERATION_RE.match(name))
+
+
 def generation_of(location: str) -> str | None:
     """The generation a table location points at, or None if it is not one of ours."""
     last = location.rstrip("/").rsplit("/", 1)[-1]
     if not last.startswith(_RUN_PREFIX):
         return None
     generation = last[len(_RUN_PREFIX) :]
-    return generation if _GENERATION_RE.match(generation) else None
+    return generation if is_generation(generation) else None
 
 
 def to_retire(generations: list[str], keep: list[str]) -> list[str]:
@@ -213,7 +232,14 @@ class Builder:
 
     # --- the catalog ----------------------------------------------------------------------
 
-    def _published(self, table: str) -> list[str]:
+    def _current(self, table: str) -> dict | None:
+        try:
+            return self.glue.get_table(DatabaseName=self.target.database, Name=table)["Table"]
+        except self.glue.exceptions.EntityNotFoundException:
+            return None
+
+    @staticmethod
+    def _lineage(table: str, found: dict | None) -> list[str]:
         """The generations the catalog vouches for: the live one, then the ones before it.
 
         Empty if the table does not exist. The history is kept in the table itself
@@ -221,23 +247,58 @@ class Builder:
         writing leaves a folder newer than the live one and, once the next run succeeds, older
         than it. Only a generation that was once published is a rollback target.
         """
-        try:
-            found = self.glue.get_table(DatabaseName=self.target.database, Name=table)["Table"]
-        except self.glue.exceptions.EntityNotFoundException:
+        if found is None:
             return []
         location = found["StorageDescriptor"]["Location"]
         live = generation_of(location)
         if live is None:
             raise GoldError(f"{table} is not published on a generation: {location!r}")
         previous = found.get("Parameters", {}).get(_PREVIOUS, "")
-        return [live, *[g for g in previous.split(",") if _GENERATION_RE.match(g)]]
+        return [live, *[g for g in previous.split(",") if is_generation(g)]]
+
+    def _published(self, table: str) -> list[str]:
+        return self._lineage(table, self._current(table))
+
+    def _partitions(self, table: str) -> list[list[str]]:
+        """The partition values of a published table, read before the swap changes its keys."""
+        values: list[list[str]] = []
+        pages = self.glue.get_paginator("get_partitions").paginate(
+            DatabaseName=self.target.database, TableName=table
+        )
+        for page in pages:
+            values.extend(partition["Values"] for partition in page.get("Partitions", []))
+        return values
+
+    def _drop_partitions(self, table: str, values: list[list[str]]) -> None:
+        for start in range(0, len(values), _PARTITION_BATCH):
+            batch = values[start : start + _PARTITION_BATCH]
+            answer = self.glue.batch_delete_partition(
+                DatabaseName=self.target.database,
+                TableName=table,
+                PartitionsToDelete=[{"Values": v} for v in batch],
+            )
+            if answer.get("Errors"):
+                first = answer["Errors"][0]
+                raise GoldError(
+                    f"Glue kept partition {first.get('PartitionValues')} of {table}: "
+                    f"{first.get('ErrorDetail', {}).get('ErrorCode')} "
+                    f"({len(answer['Errors'])} of {len(batch)})"
+                )
 
     def _swap(
         self, table: str, staging: str, generation: str, run_id: str, keep_previous: int
-    ) -> None:
+    ) -> list[list[str]]:
+        """Point `table` at the staging table's location. Returns the partitions left to drop.
+
+        They are read here, before UpdateTable takes the table's partition keys away, and
+        dropped by the caller after the swap, so a reader never sees a partitioned table with
+        no partitions.
+        """
         built = self.glue.get_table(DatabaseName=self.target.database, Name=staging)["Table"]
         descriptor = built["StorageDescriptor"]
-        published = self._published(table)
+        current = self._current(table)
+        published = self._lineage(table, current)
+        stale = self._partitions(table) if current and current.get("PartitionKeys") else []
         table_input = {
             "Name": table,
             "Description": f"Gold: the SELECT of *_{table}.sql over silver. Swapped whole.",
@@ -252,10 +313,11 @@ class Builder:
             },
             "StorageDescriptor": {k: descriptor[k] for k in _STORAGE_KEYS if k in descriptor},
         }
-        if published:
+        if current is not None:
             self.glue.update_table(DatabaseName=self.target.database, TableInput=table_input)
         else:
             self.glue.create_table(DatabaseName=self.target.database, TableInput=table_input)
+        return stale
 
     def _drop_staging(self, names: list[str]) -> None:
         for name in names:
@@ -284,7 +346,7 @@ class Builder:
         prefix = self.target.generation_prefix(table, generation)
         # The guard that matters: this role may delete under <prefix> and nowhere else, and
         # this function only ever under one run= folder of one table.
-        if not _GENERATION_RE.match(generation) or not prefix.startswith(self.target.prefix):
+        if not is_generation(generation) or not prefix.startswith(self.target.prefix):
             raise GoldError(f"refusing to delete {prefix!r}")
         deleted = 0
         pages = self.s3.get_paginator("list_object_versions").paginate(
@@ -370,12 +432,24 @@ class Builder:
                 "athena_ms": statistics.get("EngineExecutionTimeInMillis"),
             }
 
-        # 3. swap, all of them, in file order.
+        # 3. swap, all of them, in file order. Old partition entries (tables published by
+        # PR-042, see the module docstring) are dropped right after their table's swap. A
+        # failure there does not stop the swap of the others, which would leave gold on two
+        # generations: it is raised once every table is on this one.
         swapped: list[str] = []
+        leftovers: dict[str, str] = {}
         try:
             for table in queries:
-                self._swap(table, staging[table], generation, run_id, keep_previous)
+                stale = self._swap(table, staging[table], generation, run_id, keep_previous)
                 swapped.append(table)
+                if not stale:
+                    continue
+                try:
+                    self._drop_partitions(table, stale)
+                except Exception as error:  # noqa: BLE001 - reported below, after the swap
+                    leftovers[table] = f"{len(stale)} entries: {error}"
+                else:
+                    report["tables"][table]["partitions_dropped"] = len(stale)
         except Exception as error:
             raise GoldError(
                 f"swap stopped at {list(queries)[len(swapped)]}: {error}. Already on "
@@ -384,6 +458,13 @@ class Builder:
             ) from error
         self._drop_staging(list(staging.values()))
         report["swapped"] = swapped
+        if leftovers:
+            # Not fixed by running again: the tables have no partition keys any more, so no
+            # run reads these entries. They point at the previous generation; drop them by hand.
+            raise GoldError(
+                f"every table is on {generation}, but these kept partition entries from "
+                f"before the swap; drop them by hand (glue batch-delete-partition): {leftovers}"
+            )
 
         # 4. retire. A failure here fails the run, after the swap: gold is published and
         # right, and what failed is the cleanup, which must not pile up in silence.

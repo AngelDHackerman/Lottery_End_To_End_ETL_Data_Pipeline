@@ -34,8 +34,10 @@ class FakeGlue:
 
     def __init__(self):
         self.tables: dict[str, dict] = {}
+        self.partitions: dict[str, list[list[str]]] = {}  # table -> partition values
         self.calls: list[tuple[str, str]] = []
         self.fail_update: str | None = None
+        self.keep_partitions_of: str | None = None  # BatchDeletePartition refuses this table
 
     def get_table(self, DatabaseName, Name):  # noqa: N803
         if Name not in self.tables:
@@ -62,6 +64,34 @@ class FakeGlue:
         if Name not in self.tables:
             raise NotFound(Name)
         del self.tables[Name]
+
+    def get_paginator(self, name):
+        assert name == "get_partitions"
+        return _Pages(self._partition_pages)
+
+    def _partition_pages(self, DatabaseName, TableName):  # noqa: N803
+        self.calls.append(("get_partitions", TableName))
+        found = [{"Values": v} for v in self.partitions.get(TableName, [])]
+        return [{"Partitions": found[:10]}, {"Partitions": found[10:]}]
+
+    def batch_delete_partition(self, DatabaseName, TableName, PartitionsToDelete):  # noqa: N803
+        self.calls.append(("batch_delete_partition", TableName))
+        assert len(PartitionsToDelete) <= 25
+        if TableName == self.keep_partitions_of:
+            return {
+                "Errors": [
+                    {
+                        "PartitionValues": p["Values"],
+                        "ErrorDetail": {"ErrorCode": "AccessDeniedException"},
+                    }
+                    for p in PartitionsToDelete
+                ]
+            }
+        doomed = [p["Values"] for p in PartitionsToDelete]
+        self.partitions[TableName] = [
+            v for v in self.partitions.get(TableName, []) if v not in doomed
+        ]
+        return {"Errors": []}
 
 
 class _Pages:
@@ -228,6 +258,16 @@ def test_generation_of_reads_only_our_locations():
     assert gold.generation_of(f"s3://b/uy/gold/gold_a/run={G1}") == G1
     assert gold.generation_of("s3://b/uy/gold/gold_a/") is None
     assert gold.generation_of("s3://b/uy/gold/gold_a/run=manual-test/") is None
+    assert gold.generation_of("s3://b/gold/draw_summary/year=2024/") is None
+
+
+def test_generation_of_reads_santa_lucias_pr_042_slugs():
+    """purge_and_load named a generation after the execution, made safe for Glue (PR-055.1)."""
+    slug = "694f7284_fc06_f94b_7542_a03c8ca91767_95db35d7_4dd6_e0c2_f51e"
+    assert gold.generation_of(f"s3://b/gold/draw_summary/run={slug}/") == slug
+    assert gold.generation_of("s3://b/gold/draw_summary/run=manual/") == "manual"
+    for bad in ("run=", "run=Manual", "run=a-b", "run=a.b", "run=" + "a" * 129):
+        assert gold.generation_of(f"s3://b/gold/draw_summary/{bad}/") is None, bad
 
 
 def test_ctas_keeps_the_select_as_written():
@@ -400,6 +440,11 @@ def test_athena_that_never_answers_is_stopped(world):
     assert world.glue.tables == {}
 
 
+def test_a_run_never_makes_a_legacy_generation(world):
+    with pytest.raises(gold.GoldError, match="bad generation"):
+        world.run("verify_partitions_1790301220")
+
+
 def test_bad_inputs(world):
     with pytest.raises(gold.GoldError, match="no gold queries"):
         world.builder.run({}, run_id="x")
@@ -425,6 +470,132 @@ def test_a_count_that_names_other_tables_is_an_error(world, monkeypatch):
     monkeypatch.setattr(world.athena, "get_query_results", lambda QueryExecutionId: answer)  # noqa: N803
     with pytest.raises(gold.GoldError, match="counted"):
         world.run(G1)
+
+
+# --- tables published before the Builder (Santa Lucía's PR-042 layout, PR-055.1) -------------
+
+OLD_LIVE = "694f7284_fc06_f94b_7542_a03c8ca91767_95db35d7_4dd6_e0c2_f51e"
+OLD_PREVIOUS = "e8dc4720_e520_aaa9_1fe9_899689a2a2f3_f5ade708_b678_a725_9d77"
+YEARS = [["2024"], ["2025"], ["2026"]]
+
+
+def publish_the_pr_042_way(world: World, table: str, *, years: list[list[str]]) -> None:
+    """A table as purge_and_load leaves it: on a run=<slug>, with the slug before it in S3,
+    the pre-042 flat layout beside them, and, if partitioned, one entry per year."""
+    prefix = f"uy/gold/{table}/"
+    for slug in (OLD_PREVIOUS, OLD_LIVE):
+        for year in years or [[""]]:
+            part = f"year={year[0]}/" if year[0] else ""
+            world.s3.put(f"{prefix}run={slug}/{part}20260917_x.parquet", versions=2)
+    world.s3.put(f"{prefix}20260917_180636_flat.parquet")
+    world.s3.put(f"{prefix}year=2024/20260917_flat.parquet")
+    live = f"s3://data-bucket/{prefix}run={OLD_LIVE}"
+    world.glue.tables[table] = {
+        "Name": table,
+        "TableType": "EXTERNAL_TABLE",
+        "PartitionKeys": [{"Name": "year", "Type": "string"}] if years else [],
+        "Parameters": {"EXTERNAL": "TRUE"},
+        "StorageDescriptor": {"Location": live},
+    }
+    if years:
+        world.glue.partitions[table] = [list(y) for y in years]
+
+
+@pytest.fixture
+def legacy(world) -> World:
+    publish_the_pr_042_way(world, "gold_a", years=YEARS)  # like gold_time_series
+    publish_the_pr_042_way(world, "gold_b", years=[])  # like gold_draw_summary
+    return world
+
+
+def flat(world: World, table: str) -> set[str]:
+    prefix = f"uy/gold/{table}/"
+    return {k for k in world.s3.keys() if k.startswith(prefix) and "/run=" not in k}
+
+
+def test_the_first_run_over_pr_042_tables_keeps_the_live_slug_to_roll_back_to(legacy):
+    before = {t: flat(legacy, t) for t in QUERIES}
+    report = legacy.run(G1)
+    assert report["ok"] is True and report["swapped"] == ["gold_a", "gold_b"]
+    for table in QUERIES:
+        published = legacy.glue.tables[table]
+        assert legacy.live(table) == G1
+        assert published["Parameters"]["gold.previous_generations"] == OLD_LIVE
+        assert published["PartitionKeys"] == []
+        # The slug before the live one goes, versions and all; the live one stays.
+        assert legacy.generations(table) == {OLD_LIVE, G1}
+        assert flat(legacy, table) == before[table]  # never seen, never deleted
+    assert report["retired"]["gold_a"] == {OLD_PREVIOUS: 6}  # 3 years x 2 versions
+    assert report["retired"]["gold_b"] == {OLD_PREVIOUS: 2}
+    assert ("update", "gold_a") in legacy.glue.calls  # updated in place, never re-created
+    assert ("create", "gold_a") not in legacy.glue.calls
+
+
+def test_the_swap_drops_the_old_partition_entries(legacy):
+    report = legacy.run(G1)
+    assert legacy.glue.partitions["gold_a"] == []
+    assert report["tables"]["gold_a"]["partitions_dropped"] == 3
+    assert "partitions_dropped" not in report["tables"]["gold_b"]
+    # Read before UpdateTable took the keys away, dropped after it.
+    calls = [c for c in legacy.glue.calls if c[1] == "gold_a"]
+    assert calls.index(("get_partitions", "gold_a")) < calls.index(("update", "gold_a"))
+    assert calls.index(("update", "gold_a")) < calls.index(("batch_delete_partition", "gold_a"))
+
+
+def test_partition_entries_go_in_batches_of_25(legacy):
+    legacy.glue.partitions["gold_a"] = [[str(y)] for y in range(1990, 2030)]  # 40
+    report = legacy.run(G1)
+    assert legacy.glue.partitions["gold_a"] == []
+    assert report["tables"]["gold_a"]["partitions_dropped"] == 40
+    assert legacy.glue.calls.count(("batch_delete_partition", "gold_a")) == 2
+
+
+def test_the_second_run_retires_the_last_slug(legacy):
+    legacy.run(G1)
+    report = legacy.run(G2)
+    assert report["retired"]["gold_a"] == {OLD_LIVE: 6}
+    for table in QUERIES:
+        assert legacy.generations(table) == {G1, G2}
+        assert legacy.glue.tables[table]["Parameters"]["gold.previous_generations"] == G1
+        assert flat(legacy, table)  # the flat layout is the owner's, by hand (PR-055.3)
+
+
+def test_a_table_that_never_had_partitions_makes_no_partition_call(world):
+    """Uruguay's path: the same Glue calls as before PR-055.1."""
+    world.run(G1)
+    world.run(G2)
+    assert not [c for c in world.glue.calls if "partition" in c[0]]
+
+
+def test_partitions_glue_keeps_do_not_stop_the_other_swaps(legacy):
+    legacy.glue.keep_partitions_of = "gold_a"
+    with pytest.raises(gold.GoldError, match=r"every table is on .*drop them by hand.*gold_a"):
+        legacy.run(G1)
+    # gold_b was still swapped: gold is on one generation, which is what matters most.
+    assert legacy.live("gold_a") == G1 and legacy.live("gold_b") == G1
+    assert set(legacy.glue.tables) == {"gold_a", "gold_b"}  # staging dropped anyway
+    assert legacy.glue.partitions["gold_a"] == YEARS
+    # Retire did not run: the previous slug is still there for the next good run.
+    assert OLD_PREVIOUS in legacy.generations("gold_a")
+
+
+def test_a_failed_build_over_pr_042_tables_changes_nothing(legacy):
+    legacy.athena.fail = {"gold_b": "SYNTAX_ERROR"}
+    with pytest.raises(gold.GoldError, match="SYNTAX_ERROR"):
+        legacy.run(G1)
+    for table in QUERIES:
+        assert legacy.live(table) == OLD_LIVE
+    assert legacy.glue.partitions["gold_a"] == YEARS
+    assert legacy.glue.tables["gold_a"]["PartitionKeys"]
+    assert legacy.s3.delete_calls == 0
+
+
+def test_retire_deletes_a_legacy_slug_but_nothing_outside_one(legacy):
+    legacy.run(G1)
+    legacy.run(G2)
+    for bad in ("../../silver", "a/b", "run=x", ""):
+        with pytest.raises(gold.GoldError, match="refusing to delete"):
+            legacy.builder._delete_generation("gold_a", bad)
 
 
 # --- the Lambda ------------------------------------------------------------------------------
