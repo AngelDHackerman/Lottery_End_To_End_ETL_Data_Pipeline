@@ -4003,6 +4003,55 @@ public-access block, so the code said nothing about it being private.
 >   version behind. The first Uruguay nightly reading `uy/dq/*` from the versioned bucket is the
 >   2026-11-23 run.
 
+## PR-055 — Santa Lucía's gold, all or nothing
+**Filed at Parada 6 of the design review (2026-12-01); order set at Parada 7.**
+
+**The defect.** `BuildGold` is a Map with one iteration per table (concurrency 3), and each
+iteration publishes its own table: prepare, CTAS, promote, retire. Nothing counts rows before a
+promote. If the fifth CTAS fails, four tables are already on this week and three on last week,
+and a SQL bug that returns no rows publishes an empty table. It is the only defect left that
+can serve wrong data without anyone noticing. Uruguay already avoids it:
+`sorteos.core.gold.Builder` builds every table, counts them, and only then swaps them all.
+
+**The fix: Santa Lucía moves onto the Builder** (owner, 2026-12-06: 1a, 2a, 3a, 4a), in three PRs:
+
+- **`.1` The Builder reads what PR-042 published.** No AWS change and nothing Uruguay runs
+  changes. It recognises `run=<execution slug>` folders as generations (it never makes one),
+  so the first run keeps last week's slug as the rollback target and retires the older one,
+  and the second run retires the slug. When the published table is partitioned and the new
+  one is not, it drops the old partition entries after the swap; a failure there does not stop
+  the other swaps, and is raised once every table is on the new generation.
+- **`.2` Santa Lucía runs on it.** A handler for `sql/gold/`, the seven files reduced to their
+  `SELECT`, `BuildGold`'s Map replaced by one Lambda state, and the role that runs it given
+  what the Step Functions role has today (Athena, Lake Formation `CREATE_TABLE`, writes under
+  `gold/`, `GetDataAccess`), plus `glue:GetPartitions`, `glue:BatchDeletePartition` and the
+  singular `glue:DeletePartition`. Verified by a real run.
+- **`.3` Clean-up.** `purge_and_load.py`, its tests, the retention log alarm (a failed retire
+  now fails the run, as in Uruguay: the swap already happened), and the pre-PR-042 flat layout
+  (root only, because of the bucket's `Deny`).
+
+**Decided along the way.** `gold_geo_winnings`, `gold_vendor_leaderboard` and
+`gold_time_series` lose their `year` partition: three partitions each, a few KB, and nothing
+reads them by year. Athena bills 10 MiB per query anyway.
+
+**Open before `.2`.** Glue's documentation does not say whether `UpdateTable` lets a
+partitioned table become unpartitioned. If it refuses, the swap stops at the first partitioned
+table (`05_gold_geo_winnings`) with four tables already moved. `.2` has to answer this first.
+
+> **PR-055.1 outcome (2026-12-06).** Built; nothing to apply.
+>
+> - `src/sorteos/core/gold.py`: `is_generation()` accepts the PR-042 slug
+>   (`[a-z0-9_]{1,128}`) besides the timestamp; a run still only makes timestamps. The swap
+>   reads the published table's partitions before `UpdateTable` and drops them after it, in
+>   batches of 25. Only a table with `PartitionKeys` triggers those calls, so Uruguay's six
+>   tables make exactly the Glue calls they made before (a test asserts it).
+> - `tests/unit/sorteos/test_core_gold.py`: 34 → 44 tests, with fakes for partitions. Verified
+>   by mutation: reverting slug recognition fails 8, skipping the partition drop fails 3,
+>   reading partitions for every table fails 1, letting a partition failure stop the swap
+>   fails 1.
+> - Full suite: 1,558 passed, 6 skipped, coverage 99.77 %. `ruff check` and `ruff format`
+>   clean.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4107,3 +4156,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 053.1 | **Dependabot scoped to what is installed** — its first run opened 11 PRs, mostly duplicates and bumps of files nothing installs. One pip entry, `glue.txt` and `dq.txt` excluded, great-expectations ignored, pip grouped | **merged** (2026-10-26), no AWS change | [PR #126](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/126) |
 | UY | **Uruguay extension (DNLQ)** — a second pipeline in the same repository for Uruguay's official draws (5 de Oro, Quiniela, Tómbola): its own code (`src/sorteos/`), data prefix (`uy/`), catalog database and Terraform stack (`terraform/uy/`). It has its own plan and tracker, [`roadmap-uruguay.md`](./roadmap-uruguay.md) (UY-000 … UY-050); this row only points to it. Nothing of Santa Lucía changes: no file under `src/loteria/` or the main `terraform/` stack is touched, the four Santa Lucía artifacts build byte-identical from `master` and from the merged tree, and its suite alone stays at 534 tests / 98.99 % | **merged** (2026-11-23): built on `loteria-uruguaya-test` and deployed since 2026-11-09; gate G4 met — the 14 unattended nightly runs from 2026-11-09 to 2026-11-22 all `SUCCEEDED`, with the five Uruguay alarms in `OK` throughout | — |
 | 054 | **The code bucket keeps its previous versions** — `lambda-code-zip-prod` (the extractor zip and layer, the Glue artifacts, Uruguay's DQ script and wheels) gets versioning, a Terraform-declared public-access block, and a lifecycle that expires noncurrent versions after 90 days. Finding C of the 2026-10-24 security audit, the last one open | **applied + verified** (2026-11-23, after G4) — the reviewed plan `3/0/0` applied as is; versioning `Enabled`, the four public-access flags on, the lifecycle rule enabled; the main stack and `terraform/uy` both plan `No changes` afterwards. Three checkov findings leave the baseline | [PR #177](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/177) |
+| 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **built** (2026-12-06), no AWS change | — |
