@@ -705,7 +705,7 @@ Para cada fila: explica la alternativa descartada sin mirar y encuentra tú la e
 
 | # | Decisión | Alternativa descartada | Por qué (resumen) | Dónde está la razón |
 | --- | --- | --- | --- | --- |
-| 1 | El pipeline corre fuera de la VPC | Lambdas y Glue en subredes privadas con NAT | Los servicios se hablan por rutas administradas por AWS; una VPC agrega endpoints y costo sin proteger nada aquí | [`vpc-separation.md`](vpc-separation.md) |
+| 1 | El pipeline corre fuera de la VPC | Lambdas y Glue en subredes privadas con NAT | Los servicios se hablan por rutas administradas por AWS; una VPC agrega endpoints y costo sin proteger nada aquí | DESIGN D26 y los `checkov:skip=CKV_AWS_117` de las Lambdas (`vpc-separation.md` es histórico) |
 | 2 | Glue Python Shell para el transform de Guatemala | Lambda | pandas y pyarrow no entraban cómodos en un paquete de Lambda | [`docs/challenges.md`](docs/challenges.md) §7 |
 | 3 | Proxy scrape.do | Pedir directo desde AWS | Cloudflare y geobloqueo; solo funcionan IPs residenciales de Guatemala | `docs/challenges.md` §6, PR-031 |
 | 4 | Oro con CTAS de Athena, reconstruido entero | Incremental | Medido: entero cuesta centavos al año; incremental pagaría más por el piso de 10 MiB | [`sql/gold/README.md`](sql/gold/README.md) |
