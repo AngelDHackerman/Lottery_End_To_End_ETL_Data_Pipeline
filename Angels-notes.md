@@ -904,3 +904,80 @@ flowchart TB
 
 - Después: Secrets Manager → SSM Parameter Store ($0,40 → $0; pierdo la rotación gestionada, que no uso) y el job nocturno de GX de Uruguay solo las noches con datos nuevos (pierdo revalidar todo cada noche).
 - Son estimaciones con precios públicos; falta compararlas con Cost Explorer.
+
+## Las decisiones que tengo que poder defender (2026-12-06)
+
+### 1. El pipeline corre fuera de la VPC (y no en subredes privadas con NAT)
+
+**Respuesta corta:** "Solo habla con servicios de AWS (S3, DynamoDB, Glue, Athena), que se alcanzan por rutas administradas por AWS. Una VPC costaría un NAT (~$32/mes) o endpoints y no protege nada que IAM, Lake Formation y la política del bucket no protejan ya."
+
+- **Punto débil:** no hay aislamiento de red; todo el control de salida de datos es IAM y la política del bucket.
+- **Evidencia:** D26 y los `checkov:skip=CKV_AWS_117` (`vpc-separation.md` es histórico, habla de SageMaker).
+
+### 2. Glue Python Shell para el transform de Santa Lucía (y no Lambda)
+
+**Respuesta corta:** "pandas con sus dependencias medía ~420 MB descomprimidos y no cabía en un zip de Lambda, ni con layers."
+
+- **Honesto:** hoy elegiría una Lambda con imagen, como Uruguay. Se mantiene porque funciona y cuesta ~$0,10/mes; su límite es Python 3.9.
+
+### 3. Proxy scrape.do (y no pedir directo desde AWS)
+
+**Respuesta corta:** "El sitio bloquea las IPs de AWS y está detrás de Cloudflare, y el bloqueo era silencioso: respuestas vacías sin error. Solo funcionan IPs residenciales de Guatemala."
+
+- **Punto débil:** dependo de un tercero, su token y sus créditos, y el perfil que funciona cambia. Lo vigila el canario semanal.
+
+### 4. Oro reconstruido entero con CTAS (y no incremental)
+
+**Respuesta corta:** "Medido: las 7 tablas escanean menos de 1,2 MiB cada una y Athena cobra un mínimo de 10 MiB por consulta. Entero cuesta ~$0,02 al año, también con 10× datos. Incremental necesita más consultas, cada una con su mínimo: costaría más. Y no sería más rápido: el 91 % del tiempo es orquestación."
+
+- Se reabre si `gold_draw_summary` pasa de 10 MiB (L8).
+
+### 5. El gate de calidad bloquea (y no solo avisa)
+
+**Respuesta corta:** "Un aviso deja pasar datos malos a oro. Bloquear deja oro con los datos de la semana anterior: viejos pero correctos."
+
+- **Punto débil:** un falso positivo también bloquea (PyPI caído en el job DQ de Santa Lucía). Existe el interruptor `enable_silver_dq`.
+
+### 6. Una sola cuenta de AWS (y no dev y prod separadas)
+
+**Respuesta corta:** "Separar por cuentas es el mejor diseño y ya está decidido como el camino (DoD D2), pero lo diferí: para un proyecto de ~$3/mes no compensa su costo de operación. Mientras tanto, tests con moto y corridas en seco."
+
+- **Punto débil:** todo es producción.
+
+### 7. Uruguay en su propio stack de Terraform
+
+**Respuesta corta:** "Un error en Uruguay no puede tocar Santa Lucía porque ni ve su estado; los planes son más chicos y `uy-tf-plan` rechaza destroy y replace."
+
+### 8. Manifiesto en DynamoDB (y no listar S3)
+
+**Respuesta corta:** "Listar S3 dice qué archivo existe, no qué devolvió cada petición. El manifiesto separa cinco estados (`draw`, `no_draw`, `not_yet_published`, `missing`, `error`). DynamoDB y no SQLite en S3: escrituras condicionales, PITR, centavos al mes, y no bajo y subo 16 MB por corrida."
+
+### 9. Plata de Uruguay en Lambda con imagen (y no Glue ni zip)
+
+**Respuesta corta:** "No zip: 222 MB de dependencias, a 28 MB del límite. No Glue: el año más lento tarda ~60 s en la Lambda contra un límite de 15 minutos; Glue agregaría arranque y mínimos facturados."
+
+### 10. GX en Glue 5.0 (y no Python Shell ni Lambda)
+
+**Respuesta corta:** "GX 1.x necesita Python 3.10+ y Python Shell se queda en 3.9; ahí pip instala en silencio GX 0.18 y el job muere al importar. Glue 5.0 ya trae pandas y pyarrow y repite el patrón del gate de Santa Lucía."
+
+- **Honesto:** una Lambda con imagen también sería viable; no la descarté por una razón técnica.
+
+### 11. EventBridge Scheduler con zona horaria (y no cron en UTC)
+
+**Respuesta corta:** "La corrida es a las 23:30 de `America/Montevideo` sin cuentas a mano; si Uruguay volviera al horario de verano, seguiría a las 23:30 locales. Las reglas de EventBridge solo entienden UTC."
+
+### 12. El oro de Uruguay se publica entero o no se publica
+
+**Respuesta corta:** "Una Lambda construye las 6 tablas al lado de las publicadas, cuenta filas y solo entonces cambia las 6; guarda la generación anterior. Nunca queda mitad nueva y mitad vieja."
+
+- **Costo:** no veo cada CTAS como un estado en la consola. Santa Lucía todavía publica tabla por tabla (pendiente de la Parada 6).
+
+### 13. Las corridas verdes también avisan
+
+**Respuesta corta:** "Un bloqueo, una página que cambió o un sorteo que no llegó terminan en `SUCCEEDED`. Por eso hay métricas EMF con tres alarmas de estado (claves en `error`, cuarentena, huecos) y un dead-man de 2 días. Miran 26 horas porque el dato llega una vez por noche."
+
+### 14. `DET_INVALIDAS` bloqueado en código (y no descargarlo sin usarlo)
+
+**Respuesta corta:** "Esos PDF traen cédulas. Lo que no se descarga no se puede filtrar. El bloqueo vive en código, no en un YAML, para que un error de configuración no lo apague, y ningún cliente de Uruguay puede saltárselo."
+
+- Ley 18.331 como contexto, sin pretender una conclusión legal.
