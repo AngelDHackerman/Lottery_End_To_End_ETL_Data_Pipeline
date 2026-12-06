@@ -4034,9 +4034,15 @@ can serve wrong data without anyone noticing. Uruguay already avoids it:
 `gold_time_series` lose their `year` partition: three partitions each, a few KB, and nothing
 reads them by year. Athena bills 10 MiB per query anyway.
 
-**Open before `.2`.** Glue's documentation does not say whether `UpdateTable` lets a
-partitioned table become unpartitioned. If it refuses, the swap stops at the first partitioned
-table (`05_gold_geo_winnings`) with four tables already moved. `.2` has to answer this first.
+**Answered before `.2`: Glue lets a partitioned table become unpartitioned.** The
+documentation does not say, and a refusal would have stopped the swap at
+`05_gold_geo_winnings` with four tables moved, so it was probed on 2026-12-06 in a scratch
+database (`tmp_pr055_probe`, deleted afterwards, nothing written to S3). `UpdateTable` with
+`PartitionKeys` going from `[year]` to `[]` and a new location: accepted. The partition entries
+**survive** it, still listed by `GetPartitions`, and `BatchDeletePartition` removes them from
+the now-unpartitioned table. So the Builder's order is the right one: read the partitions before
+the swap, drop them after. Not covered: the production role's IAM and Lake Formation
+permissions for those calls, which only `.2`'s real run shows.
 
 > **PR-055.1 outcome (2026-12-06).** Built; nothing to apply.
 >
