@@ -787,3 +787,120 @@ flowchart TB
   3. Quitar `aws_dynamodb_table.tf_locks` de bootstrap (no tiene `prevent_destroy`) y aplicar: se borra la tabla.
   - **A revisar antes:** el candado es un archivo `<key>.tflock` junto al estado, y el bucket tiene versionado, así que cada `plan` deja una versión vieja y un delete marker. Son bytes, pero conviene una regla de ciclo de vida que expire las versiones viejas de `*.tflock` (no las del estado).
 - **(b) Mover el estado de bootstrap al bucket que él mismo creó.** Agregar a `terraform/bootstrap/` un `backend "s3"` con su propia key (por ejemplo `bootstrap/terraform.tfstate`) y `use_lockfile = true`, y correr `terraform init -migrate-state`. Así deja de existir un estado que vive solo en mi laptop. Hacerlo **después de (a)**, para que bootstrap ya no maneje la tabla. El riesgo que queda: si se perdiera el bucket, se pierde también el estado de bootstrap, pero el bucket tiene `prevent_destroy` y versionado, y en el peor caso son 2 recursos que se importan.
+
+## Parada 11 — Empaquetado y contenedores (2026-12-06)
+
+### ¿Qué son los locks de `requirements/` y qué versiones están fijadas?
+
+**Respuesta corta:** "El `.txt` es lo que pido (las dependencias directas); el `.lock` lo genera `pip-compile --generate-hashes` y fija **todas**, también las transitivas, con versión exacta y hash. Antes `extractor.txt` fijaba solo bs4 y requests y dejaba flotar 6 transitivas; como `make build` corre antes de cada `plan`, el 2026-09-20 salió idna 3.20 y el plan de un PR que no tocaba la layer quiso reemplazarla. Con el lock, la layer solo cambia cuando alguien corre `make lock`."
+
+- Los hashes además protegen: `pip --require-hashes` no instala un archivo que no coincida.
+- `extractor.lock` (layer de SL): beautifulsoup4 4.15.0, requests 2.34.2, urllib3 2.8.0, idna 3.20, certifi, charset-normalizer, soupsieve, typing-extensions.
+- `uy-fetch.lock`: lo mismo + pyyaml 6.0.3 y tzdata (con `-c extractor.lock` para compartir versiones).
+- `uy-silver.lock` (imagen ECR): lo anterior + pyarrow 25.0.0, pdfplumber, pdfminer.six, pypdfium2, pillow, cryptography.
+- `uy-dq.lock` (zip de wheels): great-expectations 1.20.0, scipy, pydantic… solo lo que Glue 5.0 no trae. `glue-5.0-base.txt` lista lo que Glue 5.0 ya trae (pandas 2.2.2, numpy 1.26.4, pyarrow 17.0.0).
+- `glue.txt` y `dq.txt` no son locks, son registros: nada se construye desde ellos. Por eso Dependabot los excluye.
+
+### ¿Qué es la imagen de ECR y por qué sus tags son inmutables?
+
+**Respuesta corta:** "ECR es el registro de imágenes Docker de AWS. La Lambda de plata de Uruguay va como imagen porque sus dependencias pesan 222 MB (pyarrow solo 156) y el límite de un zip es 250 MB contando layers; una imagen admite 10 GB. Tag inmutable significa que ECR no deja subir dos veces el mismo tag: un tag siempre nombra los mismos bytes, nadie puede cambiar lo que corre sin cambiar el nombre, y la versión de ayer sigue existiendo para volver a ella."
+
+- La base `public.ecr.aws/lambda/python:3.12` va fijada por **digest**, no por tag, porque el tag de AWS se mueve cada semana.
+- El tag es `s-<16 hex>`, un hash de las entradas (Dockerfile, lock, código), porque `docker build` no da el mismo digest dos veces. Mismo código → mismo tag → no se sube nada y el plan da `No changes`. Terraform rechaza `latest`.
+- ECR guarda las 5 imágenes más recientes y escanea cada push (escaneo básico, gratis).
+
+### ¿Qué son las wheels del job de GX?
+
+**Respuesta corta:** "Una wheel (`.whl`) es un paquete de Python ya construido: un zip listo para copiar, sin compilar nada. El job de GX de Uruguay recibe un solo zip con todas sus wheels y Glue lo instala con `--no-index --no-deps`: sin PyPI y sin resolver dependencias. Arranca en menos de un minuto; instalando GX desde PyPI tardaba unos 21 de los 30 minutos del timeout."
+
+- `--no-deps` es obligatorio: el instalador de Glue no ve como instalados sus propios módulos base y sin él falla con "No matching distribution found for packaging".
+- El zip es byte-idéntico en cada build y el CI lo comprueba.
+
+### Preguntas de jurado
+
+#### ¿Por qué una layer para el extractor y una imagen para la plata de Uruguay?
+
+**Respuesta corta:** "Por tamaño. El extractor tiene 2 dependencias chicas que caben en un zip, y en una layer no se resuben con cada cambio de código. La plata de Uruguay tiene 222 MB, a 28 del límite, y la layer no ayuda porque cuenta dentro del límite. Zip + layer mientras quepa; imagen cuando no."
+
+- El precio de la imagen: un repo ECR, un build de Docker y un arranque en frío algo mayor, que da igual en un job nocturno.
+
+#### ¿Cómo vuelves a la versión de ayer de una Lambda?
+
+**Respuesta corta:** "Con git: revierto el commit, `make build` y `make deploy`. Como el build es reproducible, salen exactamente los bytes de ayer. En Uruguay es más rápido: cambio `silver_image_tag` al tag anterior y aplico, porque ECR guarda 5 imágenes inmutables."
+
+- No uso versiones publicadas ni alias de Lambda, así que no hay un `:N` al que apuntar.
+- Para una urgencia en el extractor, el bucket de código está versionado (90 días) y puedo apuntar la función a la versión anterior del zip. Eso es drift: el siguiente `apply` lo deshace, así que igual hago el revert.
+
+#### ¿Qué pasa si PyPI se cae el día del deploy?
+
+**Respuesta corta:** "El build falla y no se despliega nada: lo que corre en AWS sigue intacto porque los artefactos ya viven en S3 y ECR. Falla cerrado. Al correr, ninguna Lambda ni el job de Uruguay tocan PyPI. La excepción es el job DQ de Santa Lucía, que todavía instala GX desde PyPI en cada corrida (ver pendientes)."
+
+- Si la imagen de Uruguay no cambió, su tag ya está en ECR y no hace falta reconstruirla.
+
+### Pendientes de la parada
+
+- **El job DQ de Santa Lucía instala `great-expectations==1.20.0` desde PyPI en cada corrida** (`--additional-python-modules` en `terraform/modules/etl-glue/main.tf`). Si PyPI se cae un jueves, el gate falla, `NotifyDQFailure` manda una falsa alarma de calidad y oro no se publica esa semana. Arreglo ya probado en Uruguay: un `.gluewheels.zip` con `--no-index --no-deps`.
+
+## Parada 12 — CI/CD y calidad del código (2026-12-06)
+
+### ¿Por qué ningún cambio llega a master sin pasar lint, y qué es lint?
+
+**Respuesta corta:** "Lint es análisis estático: revisa el código sin ejecutarlo buscando errores probables (imports sin usar, nombres sin definir) y estilo. Aquí son `ruff check`, `ruff format --check` y `terraform fmt -check`. No llega nada a master sin pasarlo porque lo impone GitHub: master rechaza el push directo y exige un PR con 7 checks obligatorios en verde."
+
+- Los 7: lint, test, build reproducible, `terraform validate` (terraform y bootstrap), checkov y bandit.
+- Ruff va fijado a la misma versión que pre-commit, para que local y CI digan lo mismo.
+- **Ojo:** los jobs de Uruguay corren pero no son obligatorios (ver pendientes).
+
+### ¿Qué son checkov, Trivy y Bandit?
+
+**Respuesta corta:** "No son lint, son escáneres de seguridad estáticos. Checkov y Trivy revisan el Terraform buscando malas configuraciones; Bandit revisa el código Python buscando patrones inseguros."
+
+- **checkov** bloquea, pero con baseline: los 71 hallazgos del primer día están aceptados y solo fallan los nuevos.
+- **Trivy** (sucesor de tfsec) no bloquea: sube sus hallazgos a la pestaña Security. Va en su propio job porque una vez un tag mal fijado de Trivy impidió que corriera checkov.
+- **Bandit** bloquea sin baseline; sus 5 falsos positivos tienen `# nosec` con la razón.
+
+### ¿Qué job corre solo en master y por qué?
+
+**Respuesta corta:** "`build-artifacts`. Corre `make build` y guarda los artefactos de Santa Lucía de cada commit de master. En un PR se tirarían; en master sirven para que los bytes que pasaron CI sean los que se pueden desplegar."
+
+### Preguntas de jurado
+
+#### ¿Por qué no hay CD?
+
+**Respuesta corta:** "Porque desplegar necesita credenciales casi de admin, y no las quiero en un repo público que corre Actions de terceros. Además no hay staging: CD iría directo a producción, y aquí los `apply` fallan en sitios que un test no ve (Lake Formation, el Deny del bucket), así que leo el plan antes de aplicar."
+
+- Hay pasos fuera de Terraform: el push de la imagen, el stack de Uruguay aparte, la edición manual del secreto.
+- Lo que sí garantiza el CI: el build es reproducible, así que mi laptop produce los mismos bytes que el CI verificó.
+- **Siguiente paso posible:** OIDC con un rol limitado, plan comentado en el PR y `apply` con aprobación manual.
+
+#### ¿Qué te da el 98 % de cobertura y qué no?
+
+**Respuesta corta:** "Me da que casi cada línea del código se ejecutó en algún test y que la cifra no puede bajar. No me da que los asserts sean buenos, ni que AWS real funcione: moto simula S3, DynamoDB y Glue, pero no los permisos, ni el SQL de Athena, ni el runtime de Glue."
+
+- Es cobertura de líneas, no de ramas.
+- Ejemplos reales que ningún test vio: los 3 arreglos de permisos del swap de oro y el import roto de pyarrow (#157).
+- Que la fuente cambie lo cubre el canario, no los tests.
+
+#### ¿Cómo sabes que una dependencia nueva no trae una vulnerabilidad?
+
+**Respuesta corta:** "Nada entra sin un `make lock` visible en el diff, los hashes impiden instalar un archivo alterado, Dependabot revisa cada semana, ECR escanea la imagen y las Actions van fijadas por SHA. Pero hay un hueco: el grafo de dependencias de GitHub no lee los `.lock`, así que las transitivas que sí despliego (urllib3 2.8.0, idna 3.20) no las vigila nadie."
+
+### Pendientes de la parada
+
+- **Hacer obligatorios los checks de Uruguay:** `terraform validate (terraform/uy)`, `uy dq` y `uy silver` corren, pero un rojo ahí no bloquea el merge.
+- **Escanear los `.lock` en CI** (por ejemplo `pip-audit -r requirements/<x>.lock`): Dependabot no los ve.
+
+## Parada 13 — Costos (2026-12-06)
+
+### Preguntas de jurado
+
+#### ¿Cuánto costaría con 10 veces más datos?
+
+**Respuesta corta:** "Casi lo mismo, unos $3 a $4 al mes, porque casi todo es costo fijo: alarmas, secreto, mínimos de facturación. Athena sigue en el mínimo de 10 MiB por consulta (medido: $0,02 al año también a 10×), los crawlers en su mínimo de 10 minutos y el job de GX hace 15 segundos de trabajo real. El primer muro no es AWS sino scrape.do: si 10× significa más juegos o más fuentes, los 175 créditos pasan a unos 1.750 y superan los 1.000 del plan."
+
+#### ¿Qué es lo primero que apagarías para ahorrar y qué perderías?
+
+**Respuesta corta:** "Los crawlers de Santa Lucía ($0,60), cambiándolos por partition projection. Casi no pierdo nada: los esquemas ya viven en Terraform y el crawler no puede evolucionarlos. Las alarmas, que son lo más caro ($1,40), serían lo último: ahorrar un dólar y quedarme ciego no vale la pena."
+
+- Después: Secrets Manager → SSM Parameter Store ($0,40 → $0; pierdo la rotación gestionada, que no uso) y el job nocturno de GX de Uruguay solo las noches con datos nuevos (pierdo revalidar todo cada noche).
+- Son estimaciones con precios públicos; falta compararlas con Cost Explorer.
