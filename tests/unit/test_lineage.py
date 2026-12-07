@@ -340,7 +340,7 @@ class TestTheLineageViews:
         assert "UNION ALL" in detail
 
     def test_the_views_are_not_picked_up_by_the_gold_step_function(self):
-        """Terraform globs `sql/gold/*.sql` into the gold Map state. If that glob were ever
+        """Terraform globs `sql/gold/*.sql` into the gold Lambda's zip. If that glob were ever
         widened to `sql/`, these two files would be executed every Thursday as if they were
         CTAS — and 02 would fail the run."""
         orchestration = (REPO / "terraform/modules/orchestration/main.tf").read_text(

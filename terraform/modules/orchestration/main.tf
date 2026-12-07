@@ -13,17 +13,17 @@
 #
 # PR-022 (Gold): three things are added here.
 #   1. The 7 CTAS files in sql/gold/ are uploaded to s3://<partitioned>/sql/gold/.
-#   2. A single-file "gold-purge" Lambda drops each gold table + empties its S3 prefix,
-#      then returns the CREATE statement (Athena runs one statement per call, and a CTAS
-#      onto a non-empty location fails — see src/loteria/gold/purge_and_load.py).
-#   3. A `BuildGold` Map state (one iteration per SQL file) runs purge -> CTAS.
-# No gold crawler: Athena CTAS `CREATE TABLE` registers the gold_* tables (and their
-# partitions) in the Glue catalog itself, so a crawler would be redundant. See the
-# catalog module README for the reasoning behind skipping roadmap step 4.
+#   2. A "gold-purge" Lambda, and 3. a `BuildGold` Map with one iteration per SQL file.
+#      PR-042 made each iteration build beside the published table and swap it; PR-055.2
+#      replaced both with one Lambda call that builds all seven, counts them and swaps them
+#      together (sorteos.core.gold.Builder, see BuildGold below).
+# No gold crawler: the Builder registers the gold_* tables in the Glue catalog itself, so a
+# crawler would be redundant. See the catalog module README for the reasoning behind
+# skipping roadmap step 4.
 
 # PR-026.1 (correctness fix): the two silver crawlers are no longer fired and forgotten.
 # They now run in a Parallel state, each branch polling GetCrawler until that crawl has
-# demonstrably finished AND succeeded, before PrepGold/BuildGold may run. See the block
+# demonstrably finished AND succeeded, before BuildGold may run. See the block
 # comment on `RunSilverCrawlers` for the measured race this closes.
 
 # PR-023 adds log retention here in two places: the gold-purge Lambda's own group (which
@@ -35,11 +35,24 @@
 
 locals {
   gold_sql_dir = "${path.module}/../../../sql/gold"
-  # Baked at plan time: the Map iterates this static list, so the state machine never
-  # has to list S3 at runtime. Each item feeds one purge -> CTAS iteration.
-  gold_sql_keys = [
-    for f in fileset(local.gold_sql_dir, "*.sql") : { sqlKey = "sql/gold/${f}" }
-  ]
+  src_dir      = "${path.module}/../../../src"
+
+  # PR-055.2: the gold Lambda's zip. sorteos.core.gold.Builder, the handler that knows no
+  # country, and the seven SELECTs, which travel in the zip so a run reads the SQL it was
+  # deployed with. Nothing from src/loteria: the extractor and Glue builds copy that tree,
+  # and these files living outside it keep a gold change from redeploying them.
+  gold_package = merge(
+    {
+      "sorteos/__init__.py"         = "${local.src_dir}/sorteos/__init__.py"
+      "sorteos/core/__init__.py"    = "${local.src_dir}/sorteos/core/__init__.py"
+      "sorteos/core/gold.py"        = "${local.src_dir}/sorteos/core/gold.py"
+      "sorteos/core/lambda_gold.py" = "${local.src_dir}/sorteos/core/lambda_gold.py"
+    },
+    {
+      for name in fileset(local.gold_sql_dir, "*.sql") :
+      "sql/gold/${name}" => "${local.gold_sql_dir}/${name}"
+    }
+  )
 
   # PR-023: declared as locals so each log group can be created BEFORE the resource that
   # writes to it (see the etl-lambda module for why the reverse order is a trap).
@@ -256,8 +269,9 @@ resource "aws_cloudwatch_log_group" "state_machine" {
   }
 }
 
-# Upload the CTAS SQL (authored in PR-021) to the partitioned bucket. The purge Lambda
-# reads each file from here at run time.
+# Upload the CTAS SQL (authored in PR-021) to the partitioned bucket. Read by the PR-042
+# Lambda; since PR-055.2 the SQL travels in the gold Lambda's zip and nothing reads these
+# copies. They go in PR-055.3: deleting under the bucket takes root (the bucket's Deny).
 resource "aws_s3_object" "gold_sql" {
   for_each = fileset(local.gold_sql_dir, "*.sql")
 
@@ -267,23 +281,49 @@ resource "aws_s3_object" "gold_sql" {
   etag   = filemd5("${local.gold_sql_dir}/${each.value}")
 }
 
-# The gold-purge Lambda ships as a single .py zipped by Terraform — it only needs boto3,
-# which the Lambda runtime already provides, so it skips the extractor's build pipeline.
+# PR-055.2: the gold Lambda runs sorteos.core.gold.Builder, Uruguay's: it builds the seven
+# tables beside the published ones, counts them, and swaps them all or none. It needs only
+# boto3, which the runtime brings, so Terraform zips it and it skips the extractor's build.
+#
+# Same function and role as the PR-042 gold-purge Lambda (owner, PR-055 2a): that role is
+# the only one, besides root and Uruguay's gold role, the bucket's Deny lets delete under
+# gold/, and the dashboard and alarms already name the function. "purge" is a misnomer now.
 data "archive_file" "gold_purge" {
   type        = "zip"
-  source_file = "${path.module}/../../../src/loteria/gold/purge_and_load.py"
-  output_path = "${path.module}/build/gold_purge_and_load.zip"
+  output_path = "${path.module}/build/gold_builder.zip"
+
+  dynamic "source" {
+    for_each = local.gold_package
+    content {
+      filename = source.key
+      content  = file(source.value)
+    }
+  }
 }
 
 resource "aws_lambda_function" "gold_purge" {
   function_name    = local.gold_purge_function_name
   filename         = data.archive_file.gold_purge.output_path
   source_code_hash = data.archive_file.gold_purge.output_base64sha256
-  handler          = "purge_and_load.handler"
+  handler          = "sorteos.core.lambda_gold.handler"
   runtime          = "python3.12"
-  timeout          = 120
-  memory_size      = 256
-  role             = var.gold_purge_lambda_role_arn
+  # Seven CTAS of a few seconds each, started together, then one count and seven swaps. The
+  # builder gives Athena 150 s before it stops the queries itself.
+  timeout     = 180
+  memory_size = 256
+  role        = var.gold_purge_lambda_role_arn
+
+  environment {
+    variables = {
+      GOLD_DATABASE      = var.database_name
+      GOLD_WORKGROUP     = var.athena_workgroup_name
+      GOLD_BUCKET        = var.partitioned_bucket_name
+      GOLD_PREFIX        = "gold/"
+      GOLD_SQL_DIR       = "sql/gold"
+      GOLD_FOLDER_DROPS  = "gold_"
+      GOLD_KEEP_PREVIOUS = tostring(var.gold_keep_previous_generations)
+    }
+  }
 
   # PR-023: same ordering rule as the extractor — group first, function second.
   depends_on = [aws_cloudwatch_log_group.gold_purge]
@@ -301,9 +341,9 @@ resource "aws_lambda_function" "gold_purge" {
 # =======================================================================================
 locals {
   # The gate is itself gated. With enable_silver_dq = false the crawlers flow straight to
-  # PrepGold as before and none of the three states below are rendered, so the stack stays
+  # BuildGold as before and none of the three states below are rendered, so the stack stays
   # deployable before scripts/build_dq_package.sh has produced and uploaded the artifacts.
-  after_crawlers = var.enable_silver_dq ? "RunSilverDQ" : "PrepGold"
+  after_crawlers = var.enable_silver_dq ? "RunSilverDQ" : "BuildGold"
 
   pipeline_comment = var.enable_silver_dq ? (
     "Run ETL pipeline: extractor Lambda → transformer Glue → silver crawlers → silver DQ gate → gold CTAS"
@@ -336,11 +376,11 @@ locals {
     #     green verdict describes the exact state Gold is about to read, which is the only
     #     claim worth making. It also inherits PR-026.1's guarantee that the crawl actually
     #     finished, so "DQ passed but Gold missed the newest sorteo" cannot happen.
-    #   - BEFORE BuildGold, unconditionally: this is the whole point. `loteria.gold.
-    #     purge_and_load` DROPs each gold table and empties its S3 prefix before the CTAS
-    #     writes it, so letting a bad Silver through does not merely produce wrong Gold —
-    #     it destroys the last known-good Gold on the way. The gate protects the old data
-    #     as much as the new.
+    #   - BEFORE BuildGold, unconditionally: this is the whole point. Gold is rebuilt whole
+    #     from Silver every run, so a bad Silver that got through would be published as
+    #     this week's Gold. (When this gate was written, the purge also DROPPED the old
+    #     Gold first; PR-042 and PR-055 removed that, but the gate is still what keeps a
+    #     bad Silver from becoming the Gold everyone reads.)
     #
     # `.sync` (not the fire-and-forget form): unlike startCrawler, glue:startJobRun HAS a
     # .sync integration, so this task really does wait for the job to finish and fails
@@ -348,8 +388,9 @@ locals {
     # which exists precisely because startCrawler lacks this.
     #
     # ResultPath = null throws the Glue run summary away: BuildGold's input must stay
-    # exactly what PrepGold expects, and the verdict belongs in the job log, not in the
-    # execution payload (a full report would also push toward the 256 KB state limit).
+    # small (BuildGold reads only the execution name), and the verdict belongs in the job
+    # log, not in the execution payload (a full report would also push toward the 256 KB
+    # state limit).
     RunSilverDQ = {
       Type     = "Task",
       Resource = "arn:aws:states:::glue:startJobRun.sync",
@@ -379,7 +420,7 @@ locals {
           Next       = "NotifyDQFailure"
         }
       ],
-      Next = "PrepGold"
+      Next = "BuildGold"
     },
 
     # Publish the detail, THEN fail.
@@ -418,7 +459,7 @@ locals {
     SilverDQFailed = {
       Type  = "Fail",
       Error = "SilverDataQualityFailed",
-      Cause = "The Silver layer failed its Great Expectations suites, so the Gold CTAS map state was skipped. This is a SUCCESSFUL gate, not a broken pipeline: Gold still holds last week's data, which is correct data, and the purge that would have destroyed it never ran. Read the verdict in ${var.dq_log_group_name} — it names every failed expectation and its column. Fix Silver (re-scrape the affected sorteo, or fix the parser), then re-run the state machine."
+      Cause = "The Silver layer failed its Great Expectations suites, so the gold build was skipped. This is a SUCCESSFUL gate, not a broken pipeline: Gold still holds last week's data, which is correct data, and the purge that would have destroyed it never ran. Read the verdict in ${var.dq_log_group_name} — it names every failed expectation and its column. Fix Silver (re-scrape the affected sorteo, or fix the parser), then re-run the state machine."
     }
   })
 }
@@ -445,7 +486,7 @@ resource "aws_sfn_state_machine" "pipeline_state_machine" {
     StartAt = "RunExtractorLambda",
     # PR-033: the gate's three states are merged in rather than written inline, so that
     # enable_silver_dq = false renders exactly the pre-PR-033 definition — local.dq_states is
-    # an empty map and local.after_crawlers points the crawlers back at PrepGold.
+    # an empty map and local.after_crawlers points the crawlers back at BuildGold.
     States = merge(local.dq_states, {
       RunExtractorLambda = {
         Type     = "Task",
@@ -547,7 +588,7 @@ resource "aws_sfn_state_machine" "pipeline_state_machine" {
       },
 
       # PR-026.1 — THE FIX. Previously this was two back-to-back
-      # `aws-sdk:glue:startCrawler` tasks that flowed straight into PrepGold.
+      # `aws-sdk:glue:startCrawler` tasks that flowed straight into the gold step.
       #
       # There is no `.sync` variant of startCrawler, so those tasks completed the instant
       # the API call was ACCEPTED, not when the crawl finished. The gold CTAS then raced
@@ -570,7 +611,7 @@ resource "aws_sfn_state_machine" "pipeline_state_machine" {
       #   - Each branch polls to completion (see local.crawler_branches).
       #
       # `Parameters = {}` starts each branch from a tiny object instead of the Glue job's
-      # response, and `ResultPath = null` throws the branch outputs away — so PrepGold
+      # response, and `ResultPath = null` throws the branch outputs away — so the gold step
       # receives exactly what it did before and the payload stays far from the 256 KB limit.
       RunSilverCrawlers = {
         Type       = "Parallel",
@@ -580,149 +621,41 @@ resource "aws_sfn_state_machine" "pipeline_state_machine" {
         Next       = local.after_crawlers
       },
 
-      # Inject the (plan-time) list of gold SQL keys into the state so the Map can
-      # iterate it. Kept as a Pass state (rather than a JSONata literal) so the machine
-      # stays in the default JSONPath language, consistent with the states above.
-      PrepGold = {
-        Type       = "Pass",
-        Result     = { sqlKeys = local.gold_sql_keys },
-        ResultPath = "$.gold",
-        Next       = "BuildGold"
-      },
-
-      # One iteration per gold table: prepare -> CTAS -> promote (PR-042.1, blue/green).
-      # MaxConcurrency caps parallel Athena CTAS; the 7 tables are independent (all read
-      # only silver_*), so parallelism is safe.
+      # PR-055.2: the seven gold tables, built beside the published ones, counted, then
+      # swapped, all or none (sorteos.core.gold). Until PR-055 this was a Map with a state per
+      # table and no row count, so a failure midway left gold on two weeks, and a SQL bug
+      # could publish an empty table. A failure here fails the execution and the alarm mails
+      # it; published gold stays last week's whole. A failed retire also fails it now (owner,
+      # PR-055 3a): it runs after the swap, so gold is already right.
       #
-      # ⚠️ The ORDER is the fix. Before PR-042.1 the first state dropped the table and
-      # emptied its S3 prefix, so a CTAS failure left nothing behind — a seven-day hole
-      # until the next Thursday. Now nothing published is touched until PromoteGold, which
-      # only runs when the CTAS has already succeeded. A failed run leaves the previous
-      # generation serving reads, untouched.
+      # Retries only Lambda's own service errors: every attempt builds a new generation, so
+      # retrying a failed build would only fail again and leave more to retire.
       BuildGold = {
-        Type           = "Map",
-        ItemsPath      = "$.gold.sqlKeys",
-        MaxConcurrency = 3,
-        Iterator = {
-          StartAt = "PrepareGold",
-          States = {
-            PrepareGold = {
-              Type     = "Task",
-              Resource = "arn:aws:states:::lambda:invoke",
-              Parameters = {
-                FunctionName = aws_lambda_function.gold_purge.arn,
-                Payload = {
-                  "action"           = "prepare",
-                  "bucket"           = var.partitioned_bucket_name,
-                  "sqlKey.$"         = "$.sqlKey",
-                  "correlation_id.$" = "$$.Execution.Name"
-                }
-              },
-              # Lift the Lambda's return out of the invoke envelope. Everything but the
-              # query string is carried through the CTAS so PromoteGold knows what it is
-              # promoting and where from — the state machine never derives those names
-              # itself, which keeps the SQL file the single source of truth.
-              ResultSelector = {
-                "queryString.$"  = "$.Payload.queryString",
-                "database.$"     = "$.Payload.database",
-                "table.$"        = "$.Payload.table",
-                "stagingTable.$" = "$.Payload.stagingTable",
-                "location.$"     = "$.Payload.location"
-              },
-              Next = "RunCTAS"
-            },
-            RunCTAS = {
-              Type     = "Task",
-              Resource = "arn:aws:states:::athena:startQueryExecution.sync",
-              Parameters = {
-                "QueryString.$" = "$.queryString",
-                WorkGroup       = var.athena_workgroup_name,
-                QueryExecutionContext = {
-                  Database = var.database_name
-                }
-              },
-              # ResultPath keeps the prepare output alive: Athena's response would otherwise
-              # replace the state input, and PromoteGold would have nothing to act on.
-              ResultPath = "$.ctas",
-              Next       = "PromoteGold"
-            },
-            # The swap. One glue:UpdateTable on the published table, then its partitions are
-            # moved onto the new generation. The previous generation stays in S3 — retiring
-            # it is PR-042.2, deliberately separate, because a delete that runs before the
-            # swap is the defect this PR removes.
-            PromoteGold = {
-              Type     = "Task",
-              Resource = "arn:aws:states:::lambda:invoke",
-              Parameters = {
-                FunctionName = aws_lambda_function.gold_purge.arn,
-                Payload = {
-                  "action"           = "promote",
-                  "database.$"       = "$.database",
-                  "table.$"          = "$.table",
-                  "stagingTable.$"   = "$.stagingTable",
-                  "correlation_id.$" = "$$.Execution.Name"
-                }
-              },
-              ResultSelector = {
-                "database.$"   = "$.Payload.database",
-                "table.$"      = "$.Payload.table",
-                "location.$"   = "$.Payload.location",
-                "partitions.$" = "$.Payload.partitions"
-              },
-              Next = "RetireGold"
-            },
-            # PR-042.2. Deletes the generations behind the live one, keeping it plus
-            # `gold_keep_previous_generations` more so the runbook's rollback always has a
-            # target.
-            #
-            # ⚠️ TWO THINGS ABOUT THIS STATE ARE LOAD-BEARING, AND BOTH ARE ABOUT ORDER AND
-            # BLAST RADIUS.
-            #
-            # It runs AFTER PromoteGold. A delete that runs before the swap is precisely the
-            # defect PR-042.1 exists to remove, and putting retention anywhere earlier would
-            # reintroduce fault B one state later. The position is the safety argument.
-            #
-            # It CANNOT fail the run. The Catch swallows everything into a Pass, because a
-            # leaked generation costs cents while a failed execution costs a week of Gold:
-            # the tables are already published and correct by the time this runs, so there
-            # is nothing left worth aborting for. That is also why it is alarmed separately
-            # — a state designed never to fail is a state whose failures nobody would
-            # otherwise see.
-            RetireGold = {
-              Type     = "Task",
-              Resource = "arn:aws:states:::lambda:invoke",
-              Parameters = {
-                FunctionName = aws_lambda_function.gold_purge.arn,
-                Payload = {
-                  "action"           = "retire",
-                  "database.$"       = "$.database",
-                  "table.$"          = "$.table",
-                  "keepPrevious"     = var.gold_keep_previous_generations,
-                  "correlation_id.$" = "$$.Execution.Name"
-                }
-              },
-              # ResultPath, not ResultSelector: the promote output stays the iteration's
-              # result, so the Map's output keeps meaning "what was published" rather than
-              # "what was cleaned up".
-              ResultPath = "$.retire",
-              Catch = [
-                {
-                  ErrorEquals = ["States.ALL"],
-                  ResultPath  = "$.retireError",
-                  Next        = "GoldRetentionSkipped"
-                }
-              ],
-              End = true
-            },
-            # Reached only by the Catch above. A Pass, so the iteration succeeds with the
-            # promote already done and the failure recorded in `$.retireError` for the
-            # execution history — which is what the metric filter reads the log for.
-            GoldRetentionSkipped = {
-              Type = "Pass",
-              End  = true
-            }
+        Type     = "Task",
+        Resource = "arn:aws:states:::lambda:invoke",
+        Parameters = {
+          FunctionName = aws_lambda_function.gold_purge.arn,
+          Payload = {
+            "run_id.$" = "$$.Execution.Name"
           }
         },
+        ResultSelector = {
+          "report.$" = "$.Payload"
+        },
+        ResultPath = "$.gold",
+        Retry = [
+          {
+            ErrorEquals = [
+              "Lambda.ServiceException",
+              "Lambda.AWSLambdaException",
+              "Lambda.SdkClientException",
+              "Lambda.TooManyRequestsException"
+            ],
+            IntervalSeconds = 10,
+            MaxAttempts     = 3,
+            BackoffRate     = 2
+          }
+        ],
         End = true
       }
     })

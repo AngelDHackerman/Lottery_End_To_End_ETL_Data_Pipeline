@@ -539,7 +539,11 @@ resource "aws_iam_policy" "gold_purge_lambda_policy" {
         Sid    = "SwapGoldTable",
         Effect = "Allow",
         Action = [
+          # PR-055.2: Athena's CTAS, now started by this role, reads the database and the
+          # silver tables' definitions.
+          "glue:GetDatabase",
           "glue:GetTable",
+          "glue:GetTables",
           "glue:CreateTable",
           "glue:UpdateTable",
           "glue:DeleteTable",
@@ -568,6 +572,67 @@ resource "aws_iam_policy" "gold_purge_lambda_policy" {
           local.glue_catalog_arn,
           local.glue_database_arn,
           local.glue_tables_arn
+        ]
+      },
+      # PR-055.2: the Lambda runs the gold CTAS itself (sorteos.core.gold.Builder), which the
+      # Step Functions role did until then. What follows is what Athena needs from the
+      # caller: the workgroup, its query results, the bytes it writes under gold/, and
+      # Lake Formation's credentials for silver. The Step Functions role keeps its copy until
+      # PR-055.3, so a revert of this PR still has a working machine.
+      {
+        Sid    = "BuildGoldInAthena",
+        Effect = "Allow",
+        Action = [
+          "athena:StartQueryExecution",
+          "athena:StopQueryExecution",
+          "athena:GetQueryExecution",
+          "athena:GetQueryResults"
+        ],
+        Resource = local.athena_workgroup_arn
+      },
+      # silver/ is registered in Lake Formation, so Athena reads it with credentials Lake
+      # Formation vends, and only to a caller allowed to ask (PR-022's lesson).
+      {
+        Sid      = "ReadSilverThroughLakeFormation",
+        Effect   = "Allow",
+        Action   = ["lakeformation:GetDataAccess"],
+        Resource = "*"
+      },
+      {
+        Sid    = "WriteGoldGenerations",
+        Effect = "Allow",
+        Action = [
+          "s3:PutObject",
+          "s3:AbortMultipartUpload",
+          "s3:ListMultipartUploadParts"
+        ],
+        Resource = "${var.partitioned_bucket_arn}/gold/*"
+      },
+      {
+        Sid    = "AthenaQueryResults",
+        Effect = "Allow",
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket",
+          "s3:AbortMultipartUpload",
+          "s3:ListMultipartUploadParts"
+        ],
+        Resource = [
+          "arn:aws:s3:::${var.athena_results_bucket_name}",
+          "arn:aws:s3:::${var.athena_results_bucket_name}/*"
+        ]
+      },
+      {
+        Sid    = "LocateBuckets",
+        Effect = "Allow",
+        Action = [
+          "s3:GetBucketLocation",
+          "s3:ListBucketMultipartUploads"
+        ],
+        Resource = [
+          var.partitioned_bucket_arn,
+          "arn:aws:s3:::${var.athena_results_bucket_name}"
         ]
       }
     ]
@@ -663,7 +728,7 @@ resource "aws_iam_policy" "sfn_execution_policy" {
       },
 
       # --- PR-022 Gold layer ---
-      # Invoke the gold-purge Lambda (one call per gold table in the BuildGold Map).
+      # Invoke the gold Lambda (one call per run since PR-055.2; one per table before it).
       {
         Sid : "AllowInvokeGoldPurgeLambda",
         Effect : "Allow",

@@ -84,9 +84,15 @@ resource "aws_lakeformation_permissions" "crawler_silver_location" {
 # ALTER also covers the partition moves the swap makes (batch_create/update/delete_partition
 # are catalog metadata on the table, not row-level DELETE/INSERT), so those three are the
 # whole set. Still not ["ALL"] — see the never-settles read-back note above.
+#
+# PR-055.2 adds SELECT: the Lambda now runs the gold CTAS itself, which reads silver. One
+# resource and not a second one with SELECT alone, because Lake Formation reads back one
+# entry per principal and resource, and two resources would each see the other's
+# permissions and plan a change forever. Changing the list replaces the grant (revoke, then
+# grant): apply it between runs.
 resource "aws_lakeformation_permissions" "gold_purge_tables" {
   principal   = var.gold_purge_lambda_role_arn
-  permissions = ["ALTER", "DESCRIBE", "DROP"]
+  permissions = ["ALTER", "DESCRIBE", "DROP", "SELECT"]
 
   table {
     database_name = var.database_name
@@ -96,6 +102,20 @@ resource "aws_lakeformation_permissions" "gold_purge_tables" {
 
 # Step Function role: run the CTAS. Needs CREATE_TABLE on the database to register each
 # fresh gold table.
+# PR-055.2: the gold Lambda's CTAS creates its staging tables (stg_gold_*) in the database,
+# which Lake Formation governs with CREATE_TABLE on the DATABASE. The same four the Step
+# Functions role holds below, which is what Lake Formation reads back for a creator (read
+# from the account before this was written: the role held no database grant at all; the
+# PR-042 note above about one granted outside Terraform no longer matches the account).
+resource "aws_lakeformation_permissions" "gold_purge_database" {
+  principal   = var.gold_purge_lambda_role_arn
+  permissions = ["ALTER", "CREATE_TABLE", "DESCRIBE", "DROP"]
+
+  database {
+    name = var.database_name
+  }
+}
+
 resource "aws_lakeformation_permissions" "sfn_database" {
   principal   = var.sfn_execution_role_arn
   permissions = ["CREATE_TABLE", "ALTER", "DROP", "DESCRIBE"]
