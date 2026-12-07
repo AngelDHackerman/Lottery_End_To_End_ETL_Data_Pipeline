@@ -26,12 +26,12 @@ REPO = Path(__file__).parents[1]
 # --------------------------------------------------------------------------------------
 # A fake AWS environment (PR-035)
 # --------------------------------------------------------------------------------------
-# Several modules build their boto3 clients at MODULE scope — `purge_and_load.py:49` is the
-# clearest — and boto3 needs a region before it will build one. On a developer box the
-# region arrives from ~/.aws/config or an exported AWS_PROFILE, so the tests pass; a runner
-# with no AWS configuration at all raises `NoRegionError` at import, before a single
-# assertion. That is exactly how PR-035 first went red in CI while green on the machine that
-# wrote it.
+# Several modules built their boto3 clients at MODULE scope — `purge_and_load.py:49` was the
+# clearest (deleted in PR-055.3) — and boto3 needs a region before it will build one. On a
+# developer box the region arrives from ~/.aws/config or an exported AWS_PROFILE, so the
+# tests pass; a runner with no AWS configuration at all raises `NoRegionError` at import,
+# before a single assertion. That is exactly how PR-035 first went red in CI while green on
+# the machine that wrote it.
 #
 # Set rather than `setdefault` on purpose. Deferring to whatever the developer happens to
 # have exported is what let the difference hide in the first place, and forcing the values

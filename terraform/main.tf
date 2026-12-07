@@ -195,8 +195,8 @@ module "lake_formation" {
   glue_crawler_role_arn  = module.iam.glue_crawler_role_arn
   database_name          = module.catalog.db_name
 
-  # PR-022: gold automation roles need LF grants (DROP for purge, CREATE_TABLE for CTAS).
-  sfn_execution_role_arn     = module.iam.sfn_execution_role_arn
+  # PR-022: the gold role needs LF grants. Since PR-055.3 it is the only gold principal
+  # (the Step Functions role only invokes it).
   gold_purge_lambda_role_arn = module.iam.gold_purge_lambda_role_arn
 
   enable_iam_allowed_principals_compat = var.enable_iam_allowed_principals_compat
@@ -215,10 +215,6 @@ module "observability" {
   extractor_lambda_name  = module.etl_lambda.extractor_lambda_name
   gold_purge_lambda_name = module.orchestration.gold_purge_lambda_name
   athena_workgroup_name  = module.catalog.athena_workgroup_name
-
-  # PR-042.2: the retention alarm reads this log group, because a RetireGold failure is
-  # caught by the state machine and never reaches any AWS/States metric.
-  gold_purge_log_group_name = module.orchestration.gold_purge_log_group_name
 
   # Glue publishes no per-job metrics for pythonshell, so the dashboard reads its logs.
   glue_output_log_group_name = module.etl_glue.output_log_group_name
@@ -243,4 +239,3 @@ module "observability" {
   weekly_rule_name      = module.orchestration.weekly_rule_name
   no_success_alarm_days = var.no_success_alarm_days
 }
-

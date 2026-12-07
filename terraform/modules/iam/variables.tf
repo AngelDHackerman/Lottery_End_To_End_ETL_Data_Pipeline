@@ -66,13 +66,13 @@ variable "glue_crawler_sorteos_name" {
 
 # --- Gold layer (PR-022) ---
 variable "database_name" {
-  description = "Glue catalog database the gold CTAS targets. Scopes the SFN role's glue table/database grants (from module.catalog.db_name)."
+  description = "Glue catalog database the gold CTAS targets. Scopes the gold Lambda role's glue table/database grants (from module.catalog.db_name)."
   type        = string
   default     = "lottery_santalucia_db"
 }
 
 variable "athena_workgroup_name" {
-  description = "Athena workgroup the gold CTAS runs in. Scopes the SFN role's athena grants (from module.catalog.athena_workgroup_name)."
+  description = "Athena workgroup the gold CTAS runs in. Scopes the gold Lambda role's athena grants (from module.catalog.athena_workgroup_name)."
   type        = string
   default     = "lottery-wg"
 }

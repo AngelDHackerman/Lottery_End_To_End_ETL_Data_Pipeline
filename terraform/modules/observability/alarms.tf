@@ -345,64 +345,13 @@ resource "aws_cloudwatch_metric_alarm" "scrapedo_failed" {
 }
 
 # ---------------------------------------------------------------------------------------
-# 7. Gold retention failed (PR-042.2).
+# 7. Gold retention failed (PR-042.2) — removed in PR-055.3.
 # ---------------------------------------------------------------------------------------
-# **Why this one is built on a log line instead of a metric.** Every other alarm in this
-# file hangs off a service metric, because every other failure fails the execution. This one
-# cannot: `RetireGold` carries a `Catch` that routes any error to a `Pass`, deliberately, so
-# that a failed cleanup can never cost a week of Gold. The consequence is that the execution
-# reports SUCCEEDED, `ExecutionsFailed` stays at zero, and the Lambda's own `Errors` metric
-# is the only trace — and that metric is shared with `prepare` and `promote`, whose failures
-# already fire alarm 1. Filtering the Lambda's log for a token it emits only on a retention
-# failure is what makes this alarm mean exactly one thing.
-#
-# **The marker is an interface.** `loteria.gold.purge_and_load.RETENTION_FAILURE_MARKER` and
-# the pattern below must stay in step; a reworded log line does not fail anything, it just
-# quietly stops the alarm from ever firing again. That is the failure mode this comment
-# exists to prevent.
-resource "aws_cloudwatch_log_metric_filter" "gold_retention_failed" {
-  name           = "${local.alarm_prefix}-gold-retention-failed-${var.environment}"
-  log_group_name = var.gold_purge_log_group_name
-
-  # Quoted, so it matches the literal token anywhere in the message rather than being parsed
-  # as a space-separated term list.
-  pattern = "\"GOLD_RETENTION_FAILED\""
-
-  metric_transformation {
-    name      = "GoldRetentionFailures"
-    namespace = var.metrics_namespace
-    value     = "1"
-    # Without this, a period with no failures publishes NOTHING rather than a zero, and the
-    # alarm would sit in INSUFFICIENT_DATA between weekly runs.
-    default_value = 0
-  }
-}
-
-# **Deviation from the roadmap, stated rather than hidden.** PR-042.2 asks to "alarm on
-# repeated failure instead of blocking". This alarm fires on the FIRST failure, and the
-# reason is the weekly cadence: with one run every Thursday, "repeated" means waiting a
-# second week with no signal at all, and CloudWatch caps an alarm's total evaluation window
-# at seven days anyway (the same cap that forced alarm 2 down from eight days). The spirit
-# of "instead of blocking" is preserved exactly — the run is not failed, an email is sent —
-# and one email a week for a state nobody would otherwise inspect is the cheap side of this
-# trade. If retention starts failing every week for a known reason, silence it here rather
-# than letting it train anyone to ignore the topic.
-resource "aws_cloudwatch_metric_alarm" "gold_retention_failed" {
-  alarm_name        = "${local.alarm_prefix}-gold-retention-failed-${var.environment}"
-  alarm_description = "RetireGold failed to delete old Gold generations. The run itself SUCCEEDED and the published tables are correct — this is cost and clutter, not data loss. Check the gold-purge log group for GOLD_RETENTION_FAILED; the usual causes are the PR-002 bucket Deny (which exempts only root and the gold-purge role) and Lake Formation on the staging table."
-
-  namespace   = var.metrics_namespace
-  metric_name = aws_cloudwatch_log_metric_filter.gold_retention_failed.metric_transformation[0].name
-
-  statistic           = "Sum"
-  period              = 86400
-  evaluation_periods  = 1
-  threshold           = 0
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-
-  alarm_actions = local.alarm_actions
-}
+# It watched the gold Lambda's log for a token, because PR-042's `RetireGold` caught its own
+# failures and the execution still SUCCEEDED. Since PR-055.2 `sorteos.core.gold.Builder`
+# retires inside `BuildGold` and a failure there fails the run, after the swap: gold is
+# published and right, and the failure reaches alarm 1 like any other. The number is kept so
+# the ones below do not move.
 
 # ---------------------------------------------------------------------------------------
 # 8 & 9. Quarantine (PR-044.2).
@@ -454,7 +403,7 @@ resource "aws_cloudwatch_metric_alarm" "quarantined_unrecognised" {
 # The second one is the quarantine failing to record. `quarantine.write` swallows its own
 # exceptions by design — a store that can fail the run turns one odd footer line into a
 # missed week of ingestion, which is the outcome fault E exists to prevent, arrived at from
-# the opposite direction. Same shape as PR-042.2's retention alarm, and the same consequence:
+# the opposite direction. Same shape as PR-042.2's retention alarm (removed in PR-055.3), and the same consequence:
 # a state that cannot fail is a state whose failures nobody would otherwise see.
 resource "aws_cloudwatch_log_metric_filter" "quarantine_write_failed" {
   name           = "${local.alarm_prefix}-quarantine-write-failed-${var.environment}"

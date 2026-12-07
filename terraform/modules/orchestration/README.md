@@ -219,5 +219,10 @@ which hands everything to `sorteos.core.gold.Builder`, Uruguay's:
 4. per table, the live generation and one behind it stay, and older ones are deleted.
 
 A failure in 1 or 2 changes nothing published. A failure in 4 fails the execution after gold is
-already right, and alarm 1 mails it (owner, PR-055 3a; the `GOLD_RETENTION_FAILED` alarm has no
-emitter from here on and goes in PR-055.3). Retried only on Lambda's own service errors.
+already right, and alarm 1 mails it (owner, PR-055 3a; PR-055.3 removed the
+`GOLD_RETENTION_FAILED` alarm, which had no emitter left). Retried only on Lambda's own service
+errors.
+
+PR-055.3 also stopped managing the S3 copies of the SQL under `sql/gold/` (a `removed` block
+that keeps them; they are deleted by hand as root) and took the Step Functions role's gold
+grants: it only invokes the Lambda.

@@ -39,7 +39,7 @@ variable "sorteos_crawler_name" {
 
 # --- Gold layer (PR-022) ---
 variable "partitioned_bucket_name" {
-  description = "Name of the partitioned bucket. Gold SQL is uploaded to its sql/gold/ prefix; the purge Lambda reads from there and empties gold/<name>/ before each CTAS."
+  description = "Name of the partitioned bucket. The gold Lambda builds each table under its gold/<folder>/run=<generation>/ and retires old generations there (GOLD_BUCKET)."
   type        = string
 }
 

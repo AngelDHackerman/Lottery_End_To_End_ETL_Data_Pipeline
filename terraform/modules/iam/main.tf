@@ -577,8 +577,8 @@ resource "aws_iam_policy" "gold_purge_lambda_policy" {
       # PR-055.2: the Lambda runs the gold CTAS itself (sorteos.core.gold.Builder), which the
       # Step Functions role did until then. What follows is what Athena needs from the
       # caller: the workgroup, its query results, the bytes it writes under gold/, and
-      # Lake Formation's credentials for silver. The Step Functions role keeps its copy until
-      # PR-055.3, so a revert of this PR still has a working machine.
+      # Lake Formation's credentials for silver. The Step Functions role held the same until
+      # PR-055.3 removed them.
       {
         Sid    = "BuildGoldInAthena",
         Effect = "Allow",
@@ -736,89 +736,10 @@ resource "aws_iam_policy" "sfn_execution_policy" {
           "lambda:InvokeFunction"
         ],
         Resource : local.gold_purge_lambda_arn
-      },
-      # Run the CTAS via Athena (.sync polls GetQueryExecution until done).
-      {
-        Sid : "AllowGoldCtasAthena",
-        Effect : "Allow",
-        Action : [
-          "athena:StartQueryExecution",
-          "athena:StopQueryExecution",
-          "athena:GetQueryExecution",
-          "athena:GetQueryResults"
-        ],
-        Resource : local.athena_workgroup_arn
-      },
-      # Athena CTAS creates/replaces the gold tables in the Glue catalog. The purge Lambda
-      # already dropped them; these let Athena register the fresh table + partitions.
-      {
-        Sid : "AllowGoldCatalogWrites",
-        Effect : "Allow",
-        Action : [
-          "glue:GetDatabase",
-          "glue:GetTable",
-          "glue:GetTables",
-          "glue:CreateTable",
-          "glue:UpdateTable",
-          "glue:DeleteTable",
-          "glue:GetPartition",
-          "glue:GetPartitions",
-          "glue:BatchCreatePartition",
-          "glue:CreatePartition",
-          "glue:UpdatePartition"
-        ],
-        Resource : [
-          local.glue_catalog_arn,
-          local.glue_database_arn,
-          local.glue_tables_arn
-        ]
-      },
-      # Lake Formation credential vending. silver/ IS registered with Lake Formation
-      # (see the lake-formation module), so Athena does not read those Parquet files with
-      # this role's own S3 rights — it asks LF to vend scoped temporary credentials, which
-      # requires lakeformation:GetDataAccess on the caller's identity policy. Without it
-      # every gold CTAS dies with:
-      #   AccessDeniedException: ... not authorized to perform: lakeformation:GetDataAccess
-      #   on resource: .../table/lottery_santalucia_db/silver_premios_premios
-      # even with the LF SELECT grant in place — under LF BOTH halves are required, the
-      # LF grant (who may read) and this IAM action (may this principal ask LF at all).
-      #
-      # Resource must be "*": Lake Formation actions support no resource types in IAM, so
-      # the table-level scoping lives entirely in the LF grants, not here.
-      {
-        Sid : "AllowGoldLakeFormationDataAccess",
-        Effect : "Allow",
-        Action : [
-          "lakeformation:GetDataAccess"
-        ],
-        Resource : "*"
-      },
-      # Athena runs as this role: read silver + the uploaded SQL, write gold Parquet, and
-      # read/write its own query metadata under the results bucket.
-      #
-      # The multipart actions are not optional padding: Athena writes CTAS output (and its
-      # result manifest) with multipart uploads and needs to list/abort its own parts, so
-      # omitting them fails the write rather than the read. The PR-002 bucket Deny only
-      # covers s3:DeleteObject*/DeleteBucket, so none of these are denied for this role.
-      {
-        Sid : "AllowGoldDataS3",
-        Effect : "Allow",
-        Action : [
-          "s3:GetObject",
-          "s3:PutObject",
-          "s3:ListBucket",
-          "s3:GetBucketLocation",
-          "s3:ListBucketMultipartUploads",
-          "s3:ListMultipartUploadParts",
-          "s3:AbortMultipartUpload"
-        ],
-        Resource : [
-          var.partitioned_bucket_arn,
-          "${var.partitioned_bucket_arn}/*",
-          "arn:aws:s3:::${var.athena_results_bucket_name}",
-          "arn:aws:s3:::${var.athena_results_bucket_name}/*"
-        ]
       }
+      # PR-055.3: the Athena, catalog, Lake Formation and S3 grants the gold CTAS needed are
+      # gone. Since PR-055.2 the Lambda above runs it with its own role; this one only
+      # invokes it.
     ]
   })
 }
