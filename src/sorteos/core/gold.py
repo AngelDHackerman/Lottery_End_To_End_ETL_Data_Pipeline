@@ -3,8 +3,8 @@
 A gold table is one SELECT over silver (``sql/<country>/gold/NN_gold_<name>.sql``). One run:
 
 1. **Build.** Every SELECT runs as an Athena CTAS into a staging table at a new location,
-   ``<prefix><table>/run=<generation>/``. Nothing published is touched: until step 3 a reader
-   sees last night's gold, whole.
+   ``<prefix><folder>/run=<generation>/`` (the folder is the table's name, see ``Target``).
+   Nothing published is touched: until step 3 a reader sees last night's gold, whole.
 2. **Check.** Every staging table must have rows. A swap onto an empty table succeeds, and
    nobody notices until someone counts (master's PR-042 lesson).
 3. **Swap**, only if every table passed: each published table is pointed at its new location
@@ -89,13 +89,24 @@ class Target:
     workgroup: str
     bucket: str
     prefix: str  # "uy/gold/": ends with a slash
+    # What a table's folder leaves out of its name (PR-055.1.1). Uruguay's folder is the table
+    # name (uy/gold/gold_digit_frequency/); Santa Lucía's has always dropped the "gold_"
+    # (gold/draw_summary/), and its PR-042 generations live there.
+    folder_drops: str = ""
 
     def __post_init__(self) -> None:
         if not self.prefix.endswith("/") or self.prefix.startswith("/"):
             raise GoldError(f"prefix must look like 'uy/gold/', got {self.prefix!r}")
+        if self.folder_drops and not _TABLE_RE.match(self.folder_drops + "x"):
+            raise GoldError(f"folder_drops must look like 'gold_', got {self.folder_drops!r}")
+
+    def folder(self, table: str) -> str:
+        if not table.startswith(self.folder_drops) or table == self.folder_drops:
+            raise GoldError(f"{table!r} does not start with {self.folder_drops!r}")
+        return table[len(self.folder_drops) :]
 
     def table_prefix(self, table: str) -> str:
-        return f"{self.prefix}{table}/"
+        return f"{self.prefix}{self.folder(table)}/"
 
     def generation_prefix(self, table: str, generation: str) -> str:
         return f"{self.table_prefix(table)}{_RUN_PREFIX}{generation}/"

@@ -20,6 +20,10 @@ from sorteos.uy import lambda_gold
 
 REPO = Path(__file__).parents[3]
 TARGET = gold.Target("lottery_uy_db", "lottery-uy-wg", "data-bucket", "uy/gold/")
+# Santa Lucía's layout: gold/draw_summary/ holds gold_draw_summary (PR-055.1.1).
+SL_TARGET = gold.Target(
+    "lottery_santalucia_db", "lottery-wg", "data-bucket", "gold/", folder_drops="gold_"
+)
 QUERIES = {"gold_a": "SELECT 1 AS x", "gold_b": "WITH t AS (SELECT 2 AS y) SELECT y FROM t"}
 G1, G2, G3, G4 = "20261110T023000Z", "20261111T023000Z", "20261112T023000Z", "20261113T023000Z"
 
@@ -209,7 +213,8 @@ class FakeAthena:
 
 
 class World:
-    def __init__(self):
+    def __init__(self, target: gold.Target = TARGET):
+        self.target = target
         self.glue, self.s3 = FakeGlue(), FakeS3()
         self.athena = FakeAthena(self.glue, self.s3)
         self.time = 0.0
@@ -217,7 +222,7 @@ class World:
             athena=self.athena,
             glue=self.glue,
             s3=self.s3,
-            target=TARGET,
+            target=target,
             sleep=self._sleep,
             clock=lambda: self.time,
         )
@@ -234,7 +239,7 @@ class World:
         return gold.generation_of(self.glue.tables[table]["StorageDescriptor"]["Location"])
 
     def generations(self, table: str) -> set[str]:
-        prefix = f"uy/gold/{table}/run="
+        prefix = f"{self.target.table_prefix(table)}run="
         return {k[len(prefix) :].split("/")[0] for k in self.s3.keys() if k.startswith(prefix)}
 
 
@@ -304,6 +309,21 @@ def test_target_prefix_must_be_a_folder():
     for bad in ("uy/gold", "/uy/gold/"):
         with pytest.raises(gold.GoldError):
             gold.Target("db", "wg", "b", bad)
+
+
+def test_a_table_folder_is_its_name_unless_told_otherwise():
+    assert TARGET.table_prefix("gold_a") == "uy/gold/gold_a/"
+    assert SL_TARGET.table_prefix("gold_draw_summary") == "gold/draw_summary/"
+    assert (
+        SL_TARGET.location("gold_time_series", G1) == f"s3://data-bucket/gold/time_series/run={G1}/"
+    )
+    with pytest.raises(gold.GoldError, match="does not start with"):
+        SL_TARGET.table_prefix("silver_draws")
+    with pytest.raises(gold.GoldError, match="does not start with"):
+        SL_TARGET.table_prefix("gold_")  # an empty folder would be the whole gold/ prefix
+    for bad in ("silver_", "gold_/", "../", "Gold_"):
+        with pytest.raises(gold.GoldError, match="folder_drops"):
+            gold.Target("db", "wg", "b", "gold/", folder_drops=bad)
 
 
 def test_load_queries(tmp_path):
@@ -482,7 +502,7 @@ YEARS = [["2024"], ["2025"], ["2026"]]
 def publish_the_pr_042_way(world: World, table: str, *, years: list[list[str]]) -> None:
     """A table as purge_and_load leaves it: on a run=<slug>, with the slug before it in S3,
     the pre-042 flat layout beside them, and, if partitioned, one entry per year."""
-    prefix = f"uy/gold/{table}/"
+    prefix = world.target.table_prefix(table)
     for slug in (OLD_PREVIOUS, OLD_LIVE):
         for year in years or [[""]]:
             part = f"year={year[0]}/" if year[0] else ""
@@ -501,15 +521,16 @@ def publish_the_pr_042_way(world: World, table: str, *, years: list[list[str]]) 
         world.glue.partitions[table] = [list(y) for y in years]
 
 
-@pytest.fixture
-def legacy(world) -> World:
+@pytest.fixture(params=[TARGET, SL_TARGET], ids=["table-folders", "santa-lucia-folders"])
+def legacy(request) -> World:
+    world = World(request.param)
     publish_the_pr_042_way(world, "gold_a", years=YEARS)  # like gold_time_series
     publish_the_pr_042_way(world, "gold_b", years=[])  # like gold_draw_summary
     return world
 
 
 def flat(world: World, table: str) -> set[str]:
-    prefix = f"uy/gold/{table}/"
+    prefix = world.target.table_prefix(table)
     return {k for k in world.s3.keys() if k.startswith(prefix) and "/run=" not in k}
 
 
@@ -588,6 +609,23 @@ def test_a_failed_build_over_pr_042_tables_changes_nothing(legacy):
     assert legacy.glue.partitions["gold_a"] == YEARS
     assert legacy.glue.tables["gold_a"]["PartitionKeys"]
     assert legacy.s3.delete_calls == 0
+
+
+def test_santa_lucias_slugs_are_found_where_purge_and_load_left_them():
+    """PR-055.1.1: with the folder named after the table, retire would list gold/gold_a/ and
+    never see the slugs under gold/a/. They would stay forever, and so would their bytes."""
+    world = World(SL_TARGET)
+    publish_the_pr_042_way(world, "gold_a", years=YEARS)
+    assert world.glue.tables["gold_a"]["StorageDescriptor"]["Location"].startswith(
+        "s3://data-bucket/gold/a/run="
+    )
+    world.builder.run({"gold_a": "SELECT 1 AS x"}, run_id="r1", generation=G1)
+    world.builder.run({"gold_a": "SELECT 1 AS x"}, run_id="r2", generation=G2)
+    assert {k.split("/")[2] for k in world.s3.keys() if "/run=" in k} == {
+        f"run={G1}",
+        f"run={G2}",
+    }
+    assert all(k.startswith("gold/a/") for k in world.s3.keys())
 
 
 def test_retire_deletes_a_legacy_slug_but_nothing_outside_one(legacy):
