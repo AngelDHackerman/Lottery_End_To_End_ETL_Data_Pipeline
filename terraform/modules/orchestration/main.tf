@@ -302,6 +302,7 @@ data "archive_file" "gold_purge" {
 }
 
 resource "aws_lambda_function" "gold_purge" {
+  #checkov:skip=CKV_AWS_173:the environment holds resource names and two settings, no secret (PR-055.2)
   function_name    = local.gold_purge_function_name
   filename         = data.archive_file.gold_purge.output_path
   source_code_hash = data.archive_file.gold_purge.output_base64sha256
