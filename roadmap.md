@@ -4109,6 +4109,22 @@ permissions for those calls, which only `.2`'s real run shows.
 >   tables, one generation, the 2026-12-03 slug as rollback, the 2026-11-26 slug's 13 objects
 >   gone, no partitions left.
 
+> **PR-055.2 verified (2026-12-07).** Deployed by the owner (`make deploy`, plan `2/10/1` as
+> predicted), then one manual execution, `verify-055-2-…`: **SUCCEEDED** in 5.5 minutes,
+> `BuildGold` one task. Five of the runbook's six predictions held: all seven tables on
+> `run=20261207T214843Z` with the 2026-12-03 slug as rollback, the three partitioned tables
+> unpartitioned with `"partitions_dropped": 3` each, the 2026-11-26 slug's 13 objects gone with
+> every version (`gold/` 39 → 33), no `stg_gold_*` left. No alarm; `terraform plan` afterwards:
+> no changes. Lake Formation and IAM let every call through on the first run.
+>
+> **The miss: the run was not a re-run.** The prediction assumed the extractor's guard would
+> find nothing new. Ordinario 3145 (2026-12-05) had been published since the 2026-12-03 run,
+> so the run ingested it: `gold_draw_summary` 127 → 128, `gold_time_series` 30 → 31 (December's
+> first month row: 1 sorteo, 895 premios), `gold_winning_number_frequency` 67,431 → 67,593; the
+> other four unchanged. Every difference traces to 3145. Next time a prediction says "same
+> silver", check the site for a newer draw first. The 2026-12-10 Thursday run is the true
+> same-silver run, and the one that retires the 2026-12-03 slug.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4213,4 +4229,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 053.1 | **Dependabot scoped to what is installed** — its first run opened 11 PRs, mostly duplicates and bumps of files nothing installs. One pip entry, `glue.txt` and `dq.txt` excluded, great-expectations ignored, pip grouped | **merged** (2026-10-26), no AWS change | [PR #126](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/126) |
 | UY | **Uruguay extension (DNLQ)** — a second pipeline in the same repository for Uruguay's official draws (5 de Oro, Quiniela, Tómbola): its own code (`src/sorteos/`), data prefix (`uy/`), catalog database and Terraform stack (`terraform/uy/`). It has its own plan and tracker, [`roadmap-uruguay.md`](./roadmap-uruguay.md) (UY-000 … UY-050); this row only points to it. Nothing of Santa Lucía changes: no file under `src/loteria/` or the main `terraform/` stack is touched, the four Santa Lucía artifacts build byte-identical from `master` and from the merged tree, and its suite alone stays at 534 tests / 98.99 % | **merged** (2026-11-23): built on `loteria-uruguaya-test` and deployed since 2026-11-09; gate G4 met — the 14 unattended nightly runs from 2026-11-09 to 2026-11-22 all `SUCCEEDED`, with the five Uruguay alarms in `OK` throughout | — |
 | 054 | **The code bucket keeps its previous versions** — `lambda-code-zip-prod` (the extractor zip and layer, the Glue artifacts, Uruguay's DQ script and wheels) gets versioning, a Terraform-declared public-access block, and a lifecycle that expires noncurrent versions after 90 days. Finding C of the 2026-10-24 security audit, the last one open | **applied + verified** (2026-11-23, after G4) — the reviewed plan `3/0/0` applied as is; versioning `Enabled`, the four public-access flags on, the lifecycle rule enabled; the main stack and `terraform/uy` both plan `No changes` afterwards. Three checkov findings leave the baseline | [PR #177](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/177) |
-| 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **built**, plan `2/10/1`, not applied | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) |
+| 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **merged + verified** (2026-12-07): one manual run, all seven tables swapped together, three partitions dropped per partitioned table, `e8dc`'s generation retired | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) · [PR #201](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/201) |
