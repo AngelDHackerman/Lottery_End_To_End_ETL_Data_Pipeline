@@ -4096,9 +4096,13 @@ permissions for those calls, which only `.2`'s real run shows.
 >   change. The rendered ASL validates. The zip, laid out by hand, imports in an isolated
 >   Python and finds the seven files.
 > - Tests: 1,597 passed, 6 skipped, coverage 99.78 %; `lambda_gold.py` at 100 %.
-> - checkov: the function now has environment variables, so `CKV_AWS_173` (no KMS key for
->   them) fired. Skipped inline with its reason, as Uruguay's three Lambdas do: they are
->   resource names and two settings, no secret. The baseline stays as it was.
+> - checkov: the function now has environment variables, so `CKV_AWS_173` fired. It asks for
+>   a customer-managed KMS key (`kms_key_arn`); without one Lambda still encrypts them at rest
+>   with the AWS-managed key, so nothing is in clear. A key of our own would only add a
+>   `kms:Decrypt` gate on reading values that are already public in this repo (resource names
+>   and two settings), for ~$1 a month. Skipped inline with its reason, as Uruguay's three
+>   Lambdas do; the baseline stays as it was. A secret never goes here: it goes in Secrets
+>   Manager, like the scrape.do token.
 > - Cost: eight Athena queries per run instead of seven (the count), each at the 10 MiB
 >   minimum: about $0.002 a year more.
 > - **Prediction for the verification run** is in the runbook, §3: same rows in all seven
