@@ -127,7 +127,7 @@ Four things are load-bearing:
   forever. Default 30 × 30 s = 15 min against an observed worst case of 4m26s.
 
 `Parameters = {}` starts each branch from a tiny object rather than the Glue job's response,
-and `ResultPath = null` discards the branch outputs — so `PrepGold` receives exactly what it
+and `ResultPath = null` discards the branch outputs — so the gold step receives exactly what it
 did before and the payload stays far from the 256 KB state limit.
 
 **No IAM change.** PR-009 already granted `glue:GetCrawler` alongside `glue:StartCrawler`,
@@ -143,10 +143,10 @@ Extra inputs: `crawler_poll_interval_seconds` (default 30),
 
 ## PR-033: the Silver data-quality gate
 
-Three states between `RunSilverCrawlers` and `PrepGold`:
+Three states between `RunSilverCrawlers` and `BuildGold`:
 
 ```
-RunSilverCrawlers → RunSilverDQ ──pass──→ PrepGold → BuildGold
+RunSilverCrawlers → RunSilverDQ ──pass──→ BuildGold
                          │
                     any error
                          ↓
@@ -189,7 +189,7 @@ first DQ failure.
 
 `enable_silver_dq = false` renders the definition **byte-identically** to its pre-PR-033
 form: `local.dq_states` is an empty map and `local.after_crawlers` sends the crawlers
-straight to `PrepGold`. That makes the stack deployable before the DQ artifacts exist, and
+straight to `BuildGold`. That makes the stack deployable before the DQ artifacts exist, and
 makes the rollback a variable flip rather than a revert.
 
 ⚠️ The three states are gated as a **JSON string** that is then `jsondecode`d, not as
@@ -203,3 +203,21 @@ then folds the decoded map into the rest of the machine.
 Extra inputs: `enable_silver_dq`, `dq_glue_job_name`, `dq_log_group_name`,
 `alerts_topic_arn`. The flag must match `module.etl_glue`'s — a gate pointing at a job that
 was not created would fail at run time, which is why both come from one root variable.
+
+## Gold, all or nothing (PR-055.2)
+
+`BuildGold` is one Lambda task, no longer a Map with a state per table. The function is still
+`lottery-gold-purge-<env>` with its role (the only one, besides root and Uruguay's gold role,
+the bucket's `Deny` lets delete under `gold/`), but it now runs `sorteos.core.lambda_gold`,
+which hands everything to `sorteos.core.gold.Builder`, Uruguay's:
+
+1. the seven `SELECT`s in `sql/gold/` (they travel in the zip) run as CTAS into staging tables
+   at `gold/<folder>/run=<UTC timestamp>/`, where the folder is the table's name without `gold_`;
+2. one query counts the rows of all seven; an empty table stops the run;
+3. only then are the seven published tables pointed at their new generation, one `UpdateTable`
+   each, and the old `year` partition entries of the three tables that had them are dropped;
+4. per table, the live generation and one behind it stay, and older ones are deleted.
+
+A failure in 1 or 2 changes nothing published. A failure in 4 fails the execution after gold is
+already right, and alarm 1 mails it (owner, PR-055 3a; the `GOLD_RETENTION_FAILED` alarm has no
+emitter from here on and goes in PR-055.3). Retried only on Lambda's own service errors.

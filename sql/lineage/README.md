@@ -40,7 +40,7 @@ promote. It also costs nothing to hold and nothing to rebuild: a view is catalog
 metadata, and creating one scans 0 bytes.
 
 Terraform globs `sql/gold/*.sql` only (`fileset(local.gold_sql_dir, "*.sql")`),
-so nothing here is picked up by the gold Map state.
+so nothing here is picked up by the gold Lambda's zip.
 
 ## Why the views are not in Terraform, when the Silver tables now are
 

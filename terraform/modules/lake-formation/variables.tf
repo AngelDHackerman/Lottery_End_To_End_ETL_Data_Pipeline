@@ -33,6 +33,6 @@ variable "sfn_execution_role_arn" {
 }
 
 variable "gold_purge_lambda_role_arn" {
-  description = "ARN of the gold-purge Lambda role — drops each gold table before its CTAS (needs LF DROP)."
+  description = "ARN of the gold Lambda role (lottery-gold-purge): runs the gold CTAS and swaps the tables (PR-055.2), so it needs CREATE_TABLE on the database and ALTER, DROP and SELECT on its tables."
   type        = string
 }
