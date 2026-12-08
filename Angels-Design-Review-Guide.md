@@ -261,9 +261,9 @@ y qué devolvió.
   Trampas que aparecieron: un `.sh` sin shebang lo ejecuta `/bin/sh` (dash), que no entiende
   `<<<`; córrelo con `bash`. El `(END)` en la salida de `aws` es el paginador
   (`export AWS_PAGER=""` lo apaga).
-- [ ] **Pendiente: confirmar que la corrida del jueves 2026-12-03 sale verde con el token
-  nuevo.** Es la primera vez que la Lambda lo usa; el canario manual ya probó el camino de
-  GitHub (15 tests pasaron).
+- [x] **Confirmado: la corrida del jueves 2026-12-03 salió verde con el token nuevo**, la
+  primera vez que la Lambda lo usó (el canario manual ya había probado el camino de GitHub).
+  La corrida manual del 2026-12-07 también lo usó y bajó el Ordinario 3145.
 - [ ] Mira una corrida real: `aws stepfunctions list-executions` sobre
   `lottery-etl-pipeline-prod` y, en la consola, el input y el output del paso
   `RunExtractorLambda`.
