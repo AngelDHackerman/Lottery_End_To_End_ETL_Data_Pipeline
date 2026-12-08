@@ -4170,6 +4170,31 @@ permissions for those calls, which only `.2`'s real run shows.
 >   `GetDataAccess` or gold S3 statement; eight Santa Lucía alarms, all `OK`. What is left to
 >   see is the 2026-12-17 run, the first on the reduced role.
 
+## PR-056 — The deployed locks are audited
+**Filed at Parada 12 of the design review (2026-12-06).**
+
+**The defect.** Dependabot reads `requirements/*.txt`; GitHub's dependency graph does not read
+a `.lock`. The transitive packages that are actually deployed (in the extractor's layer, the UY
+fetch zip, the UY silver image, the UY gate's wheels) were watched by nobody.
+
+> **PR-056 (2026-12-07).** Built; deploy pending. Runbook:
+> [`docs/runbooks/PR-056-deps-audit.md`](docs/runbooks/PR-056-deps-audit.md).
+>
+> - The first `pip-audit` over the locks found **certifi 2026.7.22** (a root CA whose
+>   intermediates' keys were compromised) and **soupsieve 2.9.2** (four CVEs) in
+>   `extractor.lock`, `uy-fetch.lock` and `uy-silver.lock`: three deployed artifacts. Bumped to
+>   certifi 2026.11.20 and soupsieve 4.1.4; nothing else moved. soupsieve 4 is a major
+>   version: the full suite passed on it.
+> - `.github/workflows/deps-audit.yml`: `pip-audit --disable-pip --require-hashes` on every
+>   PR, every push to master and every Monday. Blocking on every lock except
+>   `uy-dq-glue-base.lock`, which records what AWS preinstalls in Glue 5.0 (urllib3 1.25.10 and
+>   others) and is reported without failing.
+> - Read-only plan (Santa Lucía): **1 to add, 3 to change, 1 to destroy**: the layer replaced
+>   (its `.dist-info` differ from the deployed zip only in certifi and soupsieve), its S3
+>   object, the extractor, and the known `gold_purge` phantom. Uruguay: the fetch zip and the
+>   silver image.
+> - Not done: making the check required (owner's call, runbook §3).
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4275,3 +4300,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | UY | **Uruguay extension (DNLQ)** — a second pipeline in the same repository for Uruguay's official draws (5 de Oro, Quiniela, Tómbola): its own code (`src/sorteos/`), data prefix (`uy/`), catalog database and Terraform stack (`terraform/uy/`). It has its own plan and tracker, [`roadmap-uruguay.md`](./roadmap-uruguay.md) (UY-000 … UY-050); this row only points to it. Nothing of Santa Lucía changes: no file under `src/loteria/` or the main `terraform/` stack is touched, the four Santa Lucía artifacts build byte-identical from `master` and from the merged tree, and its suite alone stays at 534 tests / 98.99 % | **merged** (2026-11-23): built on `loteria-uruguaya-test` and deployed since 2026-11-09; gate G4 met — the 14 unattended nightly runs from 2026-11-09 to 2026-11-22 all `SUCCEEDED`, with the five Uruguay alarms in `OK` throughout | — |
 | 054 | **The code bucket keeps its previous versions** — `lambda-code-zip-prod` (the extractor zip and layer, the Glue artifacts, Uruguay's DQ script and wheels) gets versioning, a Terraform-declared public-access block, and a lifecycle that expires noncurrent versions after 90 days. Finding C of the 2026-10-24 security audit, the last one open | **applied + verified** (2026-11-23, after G4) — the reviewed plan `3/0/0` applied as is; versioning `Enabled`, the four public-access flags on, the lifecycle rule enabled; the main stack and `terraform/uy` both plan `No changes` afterwards. Three checkov findings leave the baseline | [PR #177](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/177) |
 | 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **merged + verified** (2026-12-07): one manual run, all seven tables swapped together, three partitions dropped per partitioned table, `e8dc`'s generation retired · `.3` **merged + applied** (2026-12-10) after the scheduled run of that day came out green on the same silver; applied `0/3/4`, plan afterwards `No changes`; the Step Functions role holds no Lake Formation grant and `gold/` only `run=` generations | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) · [PR #201](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/201) · [PR #203](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/203) |
+| 056 | **The deployed locks are audited** — Dependabot and the dependency graph do not read `.lock` files, so deployed transitives went unwatched. `pip-audit` on every lock in CI and weekly; certifi and soupsieve bumped in three deployed locks. Filed at Parada 12 of the design review | **built**, plan `1/3/1` + UY fetch and silver, not applied | — |
