@@ -126,6 +126,7 @@ module "etl_glue" {
   # validator that can write to the layer it validates is not a gate.
   enable_silver_dq = var.enable_silver_dq
   dq_job_role_arn  = module.iam.glue_dq_role_arn
+  dq_wheels_path   = var.dq_wheels_path
 }
 
 # --- PR-012: catalog (Glue DB + silver crawlers + Athena workgroup) ---

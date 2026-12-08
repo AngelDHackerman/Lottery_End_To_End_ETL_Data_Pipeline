@@ -95,6 +95,11 @@ variable "dq_glue_version" {
   default     = "5.0"
 }
 
+variable "dq_wheels_path" {
+  description = "Local path to the DQ job's zip of wheels, from the root's var.dq_wheels_path. Hashed at plan time, so it must exist then: `make deploy` builds first (PR-057)."
+  type        = string
+}
+
 variable "dq_wheels_key" {
   description = "S3 key of the DQ job's zip of wheels (great-expectations and what Glue 5.0 lacks), passed as --additional-python-modules. Glue recognises a zip of wheels by the .gluewheels.zip suffix. Uploaded by this module (PR-057)."
   type        = string

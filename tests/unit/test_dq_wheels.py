@@ -38,9 +38,15 @@ def test_the_zip_is_uploaded_by_terraform_with_its_content_hash():
     block = text[text.index('resource "aws_s3_object" "dq_wheels"') :]
     block = block[: block.index("\n}\n")]
     # A multipart upload's ETag is not the MD5: `etag` would plan a change on every run.
-    assert "source_hash = filemd5(local.dq_wheels_path)" in block
+    assert "source_hash = filemd5(var.dq_wheels_path)" in block
     assert "etag" not in block
-    assert 'dq_wheels_path = "${path.module}/../../../dist/loteria_dq.gluewheels.zip"' in text
+    # A variable from the root, never a literal: `terraform validate` would evaluate
+    # filemd5() on a literal and fail in CI, where nothing is built (the first push did).
+    root = (REPO / "terraform/variables.tf").read_text(encoding="utf-8")
+    assert 'default     = "../dist/loteria_dq.gluewheels.zip"' in root
+    assert "dq_wheels_path   = var.dq_wheels_path" in (REPO / "terraform/main.tf").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_the_zip_is_built_from_the_lock_uruguay_installs():

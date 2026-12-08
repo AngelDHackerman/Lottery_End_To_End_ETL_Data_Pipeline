@@ -175,17 +175,16 @@ resource "aws_cloudwatch_log_group" "silver_dq" {
 # closure Uruguay installs, so both countries validate with one GX resolution. It must exist
 # before `terraform plan`, which hashes it. source_hash, not etag: at ~48 MB the upload is
 # multipart, and a multipart ETag is not the file's MD5, so etag would plan a change every run.
-locals {
-  dq_wheels_path = "${path.module}/../../../dist/loteria_dq.gluewheels.zip"
-}
+# The path is a variable from the root, not a literal here: `terraform validate` evaluates
+# filemd5() on a literal and fails in CI, where nothing is built.
 
 resource "aws_s3_object" "dq_wheels" {
   count = var.enable_silver_dq ? 1 : 0
 
   bucket      = var.code_bucket
   key         = var.dq_wheels_key
-  source      = local.dq_wheels_path
-  source_hash = filemd5(local.dq_wheels_path)
+  source      = var.dq_wheels_path
+  source_hash = filemd5(var.dq_wheels_path)
 }
 
 resource "aws_glue_job" "silver_dq" {

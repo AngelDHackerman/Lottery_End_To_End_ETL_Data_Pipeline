@@ -114,6 +114,15 @@ variable "lambda_layer_zip_path" {
   default     = "lambda_layer.zip"
 }
 
+# --- etl-glue: the DQ gate's zip of wheels (PR-057) ---
+# A variable, like the two zips above, and not a path built inside the module: `terraform
+# validate` evaluates filemd5() on a literal path and fails in CI, where nothing is built.
+variable "dq_wheels_path" {
+  description = "Local path to the DQ job's zip of wheels (relative to terraform/). Produced by `make build` (scripts/build_dq_package.sh)."
+  type        = string
+  default     = "../dist/loteria_dq.gluewheels.zip"
+}
+
 # --- iam module (PR-009) ---
 variable "lottery_secret_name" {
   description = "Name of the lottery secret in Secrets Manager. Its ARN scopes the lambda/glue secretsmanager grants."
