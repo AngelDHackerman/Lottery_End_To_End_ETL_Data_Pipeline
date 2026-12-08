@@ -110,17 +110,24 @@ by design: uniqueness of `numero_sorteo` is a property of the dataset, not of a 
 `src/loteria/dq/runner.py`), so a bookmark skipping "already processed" files would quietly
 turn the strongest expectation in the suite into a no-op.
 
-Build the artifacts with `bash scripts/build_dq_package.sh` and upload **both** — Terraform
-does not manage these objects, and a stale lib zip fails at import inside the job rather
-than at deploy time. Full procedure: `docs/runbooks/PR-033-dq-gate.md`.
+Build the artifacts with `bash scripts/build_dq_package.sh` and upload the script and the lib
+zip **together** — Terraform does not manage those two, and a stale lib zip fails at import
+inside the job rather than at deploy time. Full procedure: `docs/runbooks/PR-033-dq-gate.md`.
 
-`enable_silver_dq = false` gives both the job and its log group `count = 0`, leaving the
+**PR-057: no PyPI at start-up.** The third artifact, `dist/loteria_dq.gluewheels.zip`
+(great-expectations and what Glue 5.0 lacks, built from `requirements/uy-dq.lock`, the same
+closure Uruguay's gate installs), *is* uploaded by this module (`aws_s3_object.dq_wheels`,
+`source_hash`) and installed with `--python-modules-installer-option = --no-index --no-deps`.
+It must exist before `terraform plan`, which hashes it: `make deploy` builds first.
+Runbook: `docs/runbooks/PR-057-sl-dq-wheels.md`.
+
+`enable_silver_dq = false` gives the job, its log group and the wheels object `count = 0`, leaving the
 rest of the module untouched — so the stack can be applied before the artifacts exist. The
 three `dq_*` outputs return `null` in that state, the same shape `module.observability` uses
 for its optional object-count emitter.
 
 Extra inputs: `enable_silver_dq`, `dq_job_role_arn`, `dq_script_key`, `dq_lib_key`, `dq_glue_version`,
-`great_expectations_version` (**must match `requirements/dq.txt`**), `silver_prefix`,
+`dq_wheels_key` (PR-057; replaces `great_expectations_version`), `silver_prefix`,
 `dq_timeout_minutes`.
 Extra outputs: `dq_job_name`, `dq_job_arn`, `dq_log_group_name`.
 

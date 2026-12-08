@@ -35,26 +35,16 @@ rm -rf "$BUILD_DIR" "$OUT_ZIP"
 mkdir -p "$WHEELS" "$(dirname "$OUT_ZIP")"
 
 # Same target as scripts/uy_dq_lock.py: Python 3.11 on the manylinux tags Glue 5.0 accepts.
-python3 -m pip download \
-  --requirement "$LOCK" \
-  --require-hashes \
-  --no-deps \
-  --only-binary=:all: \
-  --platform manylinux2014_x86_64 \
-  --platform manylinux_2_28_x86_64 \
-  --platform manylinux_2_34_x86_64 \
-  --python-version 3.11 \
-  --implementation cp \
-  --dest "$WHEELS" \
-  --disable-pip-version-check \
-  --quiet
+# shellcheck source=scripts/_glue_wheels.sh
+source scripts/_glue_wheels.sh
+glue_wheels_download "$LOCK" "$WHEELS"
 
 wheel="$(python3 scripts/uy_build_wheel.py "$WHEELS")"
 version="$(basename "$wheel" | cut -d- -f2)"
 
 # The lock's pins without hashes, plus sorteos: the whole zip, pinned.
 {
-  grep -E '^[a-z0-9][a-z0-9._-]*==' "$LOCK" | sed 's/ \\$//'
+  glue_wheels_pins "$LOCK"
   echo "sorteos==${version}"
 } > "${WHEELS}/requirements.txt"
 
