@@ -246,7 +246,8 @@ climbs is the signature of that. Cost of the extra series: 3 metrics × $0.30/mo
   thing it observes; at worst a dot is missing from a graph.
 - **`processed/` is excluded on purpose** — the frozen legacy prefix orphaned by PR-012 (267
   objects, never written again). Charting it would add a permanently flat line and $0.60/month
-  for a tombstone.
+  for a tombstone. PR-058 retires it
+  ([runbook](../../../docs/runbooks/PR-058-retire-processed.md)).
 - **Hourly is far more often than the data changes** (the pipeline runs weekly). It is kept
   because it is a rounding error in cost and the fine grain makes a mid-week manual backfill
   or an accidental delete show up as a step rather than a daily average.
