@@ -8,7 +8,8 @@
 # PR-012 cleanup (see README):
 #   - The legacy `processed/` crawlers (premios_crawler, sorteos_crawler) are GONE from
 #     code — the transformer writes silver/, not processed/. They were `state rm`'d
-#     (left unmanaged in AWS); the S3 prefix `processed/` itself is preserved.
+#     (left unmanaged in AWS). PR-058 retires them, their tables and the `processed/` prefix
+#     by hand: docs/runbooks/PR-058-retire-processed.md.
 #   - The `null_resource "run_glue_crawlers"` apply-time triggers are GONE — the Step
 #     Function starts the crawlers.
 #
