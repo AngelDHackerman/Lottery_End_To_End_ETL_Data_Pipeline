@@ -317,5 +317,7 @@ layer/
 !/docs/uruguay/drafts/*.csv
 # Reference tables shipped with the package (UY-020): game_rules and calendar_events.
 !/src/sorteos/uy/reference/*.csv
+# Santa Lucía's official draw calendar, transcribed from the yearly images in images/.
+!/docs/santa-lucia/*.csv
 # Windows "downloaded from the internet" marker that WSL copies in alongside files.
 *:Zone.Identifier
