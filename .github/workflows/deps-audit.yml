@@ -1,0 +1,77 @@
+# PR-056. pip-audit over the lock files: the exact versions that get deployed.
+#
+# Dependabot (PR-053) reads requirements/*.txt and pyproject.toml, and GitHub's dependency
+# graph does not parse a pip-compile `.lock` at all. So the transitive dependencies that
+# actually ship (urllib3, idna, certifi, soupsieve: in the extractor's layer, Uruguay's fetch
+# zip and silver image, and the DQ gate's wheels) were watched by nobody. The first local run
+# (2026-12-07) found certifi 2026.7.22 (a root CA whose intermediates' keys were compromised)
+# and soupsieve 2.9.2 (four CVEs) in three deployed artifacts; this PR bumps both.
+#
+# Its own workflow, not a job in ci.yml, because of the schedule: a CVE is published without
+# any commit here, and a check that only runs on pushes would sit green over a vulnerable
+# layer for weeks. GitHub mails a failed scheduled run to whoever last changed the cron.
+
+name: deps-audit
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "17 11 * * 1" # Mondays, the same day Dependabot runs, off the :00 mark
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  # Pinned like ruff and pip-tools in ci.yml: a new pip-audit release should not change what
+  # this job reports on a PR that touched nothing.
+  PIP_AUDIT_VERSION: "2.10.1"
+
+jobs:
+  pip-audit:
+    name: deps audit (pip-audit on the locks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install pip-audit
+        run: pip install "pip-audit==${PIP_AUDIT_VERSION}"
+
+      # Blocking. Every lock is fully pinned with hashes, so `--disable-pip --require-hashes`
+      # audits the file as written, without resolving or installing anything.
+      #
+      # Every requirements/*.lock is audited except uy-dq-glue-base.lock, so a new lock is
+      # covered the day it is added. That one is excluded because it is not ours: it records
+      # what AWS preinstalls in Glue 5.0 (urllib3 1.25.10, idna 2.10, requests 2.32.2, ...),
+      # which the gate's install must not replace. It is still reported, below.
+      - name: pip-audit (deployed locks)
+        run: |
+          status=0
+          for lock in requirements/*.lock; do
+            [ "$lock" = requirements/uy-dq-glue-base.lock ] && continue
+            echo "::group::$lock"
+            pip-audit -r "$lock" --disable-pip --require-hashes --progress-spinner off \
+              || { status=1; echo "::error file=$lock::known vulnerabilities in $lock"; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+      # Never fails the job: there is nothing to bump. It keeps the Glue 5.0 runtime's own
+      # findings visible, so a fix in a future Glue version is something we would notice.
+      - name: pip-audit (Glue 5.0 runtime, report only)
+        run: |
+          pip-audit -r requirements/uy-dq-glue-base.lock --disable-pip --require-hashes \
+            --progress-spinner off \
+            || echo "::notice file=requirements/uy-dq-glue-base.lock::the Glue 5.0 runtime ships packages with known vulnerabilities (AWS's, not ours to bump)"

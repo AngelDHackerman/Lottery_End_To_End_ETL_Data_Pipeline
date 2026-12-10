@@ -27,6 +27,9 @@ updates:
   # it arrives red BY DESIGN: CI's "lock is in sync" check fails until someone runs
   # `make lock` on the PR branch and commits requirements/extractor.lock (PR-046). Dependabot
   # does not regenerate that lock, so that half stays manual.
+  #
+  # Dependabot reads none of the `.lock` files, so it never sees a transitive dependency that
+  # ships. deps-audit.yml (PR-056) covers that half: pip-audit on every lock, weekly.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
