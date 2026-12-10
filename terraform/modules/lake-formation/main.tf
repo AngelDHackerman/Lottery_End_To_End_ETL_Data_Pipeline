@@ -100,11 +100,9 @@ resource "aws_lakeformation_permissions" "gold_purge_tables" {
   }
 }
 
-# Step Function role: run the CTAS. Needs CREATE_TABLE on the database to register each
-# fresh gold table.
 # PR-055.2: the gold Lambda's CTAS creates its staging tables (stg_gold_*) in the database,
 # which Lake Formation governs with CREATE_TABLE on the DATABASE. The same four the Step
-# Functions role holds below, which is what Lake Formation reads back for a creator (read
+# Functions role held until PR-055.3, which is what Lake Formation reads back for a creator (read
 # from the account before this was written: the role held no database grant at all; the
 # PR-042 note above about one granted outside Terraform no longer matches the account).
 resource "aws_lakeformation_permissions" "gold_purge_database" {
@@ -116,27 +114,9 @@ resource "aws_lakeformation_permissions" "gold_purge_database" {
   }
 }
 
-resource "aws_lakeformation_permissions" "sfn_database" {
-  principal   = var.sfn_execution_role_arn
-  permissions = ["CREATE_TABLE", "ALTER", "DROP", "DESCRIBE"]
-
-  database {
-    name = var.database_name
-  }
-}
-
-# Step Function role: read silver (SELECT/DESCRIBE) and manage the gold tables it creates.
-# gold/ is NOT registered with LF (only silver/ is), so writing gold Parquet is governed
-# by the SFN role's IAM s3:PutObject — no DATA_LOCATION_ACCESS grant is required here.
-resource "aws_lakeformation_permissions" "sfn_all_tables" {
-  principal   = var.sfn_execution_role_arn
-  permissions = ["ALTER", "DELETE", "DESCRIBE", "DROP", "INSERT", "SELECT"]
-
-  table {
-    database_name = var.database_name
-    wildcard      = true
-  }
-}
+# PR-055.3: the Step Functions role's two grants (CREATE_TABLE, ALTER, DROP, DESCRIBE on the
+# database; six permissions on every table) went with the CTAS it no longer runs. Removing
+# them revokes them.
 
 # IAMAllowedPrincipals compatibility grant. Required while the account runs LF in
 # "Hybrid access mode" (the default here — "Make Lake Formation permissions effective

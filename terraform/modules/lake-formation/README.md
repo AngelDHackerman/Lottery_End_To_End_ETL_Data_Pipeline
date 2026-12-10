@@ -15,9 +15,8 @@ not imports — the equivalent setup existed only as console clicks (documented 
 | database | `glue-crawler-role` | `CREATE_TABLE, ALTER, DROP, DESCRIBE` |
 | all tables in db | `glue-crawler-role` | `ALTER, DELETE, DESCRIBE, DROP, INSERT, SELECT` |
 | silver data location | `glue-crawler-role` | `DATA_LOCATION_ACCESS` |
-| all tables in db | `lottery-gold-purge-role` | `ALTER, DESCRIBE, DROP` |
-| database | `sfn-lottery-execution-role` | `CREATE_TABLE, ALTER, DROP, DESCRIBE` |
-| all tables in db | `sfn-lottery-execution-role` | `ALTER, DELETE, DESCRIBE, DROP, INSERT, SELECT` |
+| database | `lottery-gold-purge-role` | `ALTER, CREATE_TABLE, DESCRIBE, DROP` (PR-055.2) |
+| all tables in db | `lottery-gold-purge-role` | `ALTER, DESCRIBE, DROP, SELECT` (SELECT: PR-055.2) |
 | database | `IAM_ALLOWED_PRINCIPALS` | `CREATE_TABLE, ALTER, DROP, DESCRIBE` (gated) |
 
 The gold-purge role's `ALTER` is what lets PR-042.1's swap repoint a published table at
@@ -25,6 +24,10 @@ the generation built beside it (`glue.update_table`, plus the partition moves th
 It is a **table** permission: the same role also holds `ALTER` on the *database*, granted
 outside Terraform, and that one authorises altering the database itself — it does not reach
 the tables. PR-042.3 exists because those two were mistaken for each other.
+
+Since PR-055.2 the same role runs the gold CTAS (`sorteos.core.gold.Builder`), so it also
+holds `CREATE_TABLE` on the database and `SELECT` on the tables. The Step Functions role
+held both grants before that; PR-055.3 removed them: it only invokes the Lambda now.
 
 The `IAM_ALLOWED_PRINCIPALS` grant is gated behind
 `enable_iam_allowed_principals_compat` (default **true**). It is required while the

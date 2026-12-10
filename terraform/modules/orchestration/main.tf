@@ -11,8 +11,9 @@
 # The crawler names come from the catalog module's outputs (not var strings), so the
 # Step Function always references real, managed resources.
 #
-# PR-022 (Gold): three things are added here.
-#   1. The 7 CTAS files in sql/gold/ are uploaded to s3://<partitioned>/sql/gold/.
+# PR-022 (Gold): three things were added here.
+#   1. The 7 CTAS files in sql/gold/, uploaded to s3://<partitioned>/sql/gold/ (no longer
+#      managed since PR-055.3: they travel in the Lambda's zip).
 #   2. A "gold-purge" Lambda, and 3. a `BuildGold` Map with one iteration per SQL file.
 #      PR-042 made each iteration build beside the published table and swap it; PR-055.2
 #      replaced both with one Lambda call that builds all seven, counts them and swaps them
@@ -269,16 +270,16 @@ resource "aws_cloudwatch_log_group" "state_machine" {
   }
 }
 
-# Upload the CTAS SQL (authored in PR-021) to the partitioned bucket. Read by the PR-042
-# Lambda; since PR-055.2 the SQL travels in the gold Lambda's zip and nothing reads these
-# copies. They go in PR-055.3: deleting under the bucket takes root (the bucket's Deny).
-resource "aws_s3_object" "gold_sql" {
-  for_each = fileset(local.gold_sql_dir, "*.sql")
+# PR-022 uploaded the CTAS SQL to s3://<partitioned>/sql/gold/ for the PR-042 Lambda to read.
+# Since PR-055.2 the SQL travels in the gold Lambda's zip and nothing reads those copies.
+# PR-055.3 stops managing them without deleting them: Terraform runs as a role the bucket's
+# Deny refuses deletes to, so the seven objects go by hand, as root (runbook PR-055.3).
+removed {
+  from = aws_s3_object.gold_sql
 
-  bucket = var.partitioned_bucket_name
-  key    = "sql/gold/${each.value}"
-  source = "${local.gold_sql_dir}/${each.value}"
-  etag   = filemd5("${local.gold_sql_dir}/${each.value}")
+  lifecycle {
+    destroy = false
+  }
 }
 
 # PR-055.2: the gold Lambda runs sorteos.core.gold.Builder, Uruguay's: it builds the seven

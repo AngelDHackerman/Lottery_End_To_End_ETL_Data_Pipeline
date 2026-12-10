@@ -25,9 +25,10 @@ all this reads.
 **How a failure reaches a human.** Raising is the whole contract. The Glue run fails, the
 Step Function's ``Catch`` on ``RunSilverDQ`` publishes to the SNS alerts topic, and Gold is
 never built — a CTAS over a Silver layer we know is wrong would bake the bad data into seven
-tables and, with the purge in ``loteria.gold.purge_and_load``, would do it by first deleting
-the last known-good copy. The message in the exception is what the owner actually reads in the
-alert, so it names the suite, the expectation and the column rather than saying "DQ failed".
+tables, and the run after it would retire the last known-good generation behind them
+(``sorteos.core.gold.Builder`` keeps one). The message in the exception is what the owner
+actually reads in the alert, so it names the suite, the expectation and the column rather than
+saying "DQ failed".
 """
 
 from __future__ import annotations

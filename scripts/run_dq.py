@@ -6,7 +6,7 @@
     python scripts/run_dq.py --sync-suites          # regenerate the committed suite JSON
 
 The non-zero exit is the whole point: PR-033 wires this into the Step Function between the
-Silver crawlers and the Gold CTAS map state, so a failure here is what stops a bad Silver
+Silver crawlers and ``BuildGold``, so a failure here is what stops a bad Silver
 layer from being aggregated into Gold.
 
 Reads only. It never writes to the data buckets — the one path that writes anything is

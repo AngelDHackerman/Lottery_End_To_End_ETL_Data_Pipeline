@@ -21,17 +21,12 @@ variable "enable_iam_allowed_principals_compat" {
   default     = true
 }
 
-# --- Gold layer roles (PR-022) ---
-# Hybrid mode does NOT exempt these from LF: tables created under an LF-governed database
+# --- Gold layer role (PR-022; the only one since PR-055.3) ---
+# Hybrid mode does NOT exempt it from LF: tables created under an LF-governed database
 # (like the gold_* tables from the manual PR-021 runs) require explicit LF grants for a
-# principal to DROP/CREATE them, regardless of IAM. Without these, the gold-purge Lambda
-# fails DeleteTable ("Insufficient Lake Formation permission(s): Required Drop") and the
-# SFN CTAS fails CreateTable.
-variable "sfn_execution_role_arn" {
-  description = "ARN of the Step Functions execution role — runs the gold CTAS (needs LF CREATE_TABLE on the db + SELECT on silver)."
-  type        = string
-}
-
+# principal to DROP/CREATE them, regardless of IAM. Without them the gold Lambda fails
+# DeleteTable ("Insufficient Lake Formation permission(s): Required Drop") and its CTAS
+# fails CreateTable.
 variable "gold_purge_lambda_role_arn" {
   description = "ARN of the gold Lambda role (lottery-gold-purge): runs the gold CTAS and swaps the tables (PR-055.2), so it needs CREATE_TABLE on the database and ALTER, DROP and SELECT on its tables."
   type        = string
