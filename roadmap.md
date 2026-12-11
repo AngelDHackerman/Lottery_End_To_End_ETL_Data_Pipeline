@@ -4195,6 +4195,33 @@ fetch zip, the UY silver image, the UY gate's wheels) were watched by nobody.
 >   silver image.
 > - Not done: making the check required (owner's call, runbook §3).
 
+## PR-057 — Santa Lucía's DQ gate stops installing from PyPI
+**Filed at Parada 11 of the design review (2026-12-06). Closes Open later L7.**
+
+**The defect.** The gate pip-installed great-expectations from PyPI at every start
+(`--additional-python-modules great-expectations==1.20.0`). A PyPI outage on a Thursday is a
+false "silver failed quality" alert and no gold that week; the install took ~21 minutes in the
+worst runs. Uruguay's identical job has installed a zip of wheels with `--no-index --no-deps`
+since UY-043.4.
+
+> **PR-057 (2026-12-07).** Built; not applied. Runbook:
+> [`docs/runbooks/PR-057-sl-dq-wheels.md`](docs/runbooks/PR-057-sl-dq-wheels.md).
+>
+> - `make build` also builds `dist/loteria_dq.gluewheels.zip` from `requirements/uy-dq.lock`:
+>   the same closure Uruguay installs, minus the `sorteos` wheel. One GX resolution for both
+>   countries. Byte-identical across builds.
+> - The pip download both builds share is `scripts/_glue_wheels.sh`; Uruguay's zip is
+>   byte-identical after the move, so the UY stack has nothing to apply.
+> - Terraform uploads the zip (`source_hash`) and the job installs it with
+>   `--no-index --no-deps`; `great_expectations_version` is gone. `requirements/dq.txt` is a
+>   record now.
+> - CI: the `uy dq` job (required; name kept) also installs Santa Lucía's zip on Python 3.11
+>   over Glue's base with `--no-index` and runs the gate's tests there.
+> - Read-only plan: **1 to add, 1 to change, 0 to destroy**. Verification: one run of the DQ
+>   job alone (it only reads silver), prediction in the runbook §3.
+> - Tests: 1,600 passed, 6 skipped; the new tests fail on `etag` instead of `source_hash`
+>   and on `--no-index` without `--no-deps`.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4207,7 +4234,7 @@ These are deliberately *not* on the path to "hiring-manager-ready". Capture once
 | L4 | QuickSight asset-as-code | The TF provider for QS is rough. Snapshot dashboard JSON until it improves. |
 | L5 | Iceberg / Apache Hudi for Silver | If we ever need MERGE/UPSERT semantics. |
 | L6 | Migrate transform off Python Shell (→ Spark `glueetl` or Ray) | The only path to Python 3.10+ / a "Glue 4.0/5.0" runtime — Python Shell caps at 3.9 (see PR-020 outcome). Requires rewriting `loteria.transformer` to PySpark, a new DPU/billing model, and reworked IAM/logging. AWS now publishes a "Migrate from Python shell jobs" guide, so this is the sanctioned long-term direction. Do only when a concrete need (scale, a 3.10-only lib) appears. |
-| L7 | Stop installing great-expectations at runtime in the DQ job (was PR-046.1) | Filed 2026-09-22 at PR-046's scoping, moved here 2026-09-23. `--additional-python-modules = "great-expectations==${var.great_expectations_version}"` pins the version and nothing beneath it, so the gate's dependency set is resolved fresh every Thursday and recorded nowhere — there is no artifact to hash. Pinning ~40 packages into that argument is the wrong fix: it is a production change that adds to a start-up already burning ~21 min of a 60-min timeout in its worst observed case (PR-033.1/.2). The right fix is to ship GX inside the artifact (a job image, or vendored into `--extra-py-files`), which removes the resolution *and* the start-up together. **Pairs with L6** — same root cause, same move. |
+| L7 | Stop installing great-expectations at runtime in the DQ job (was PR-046.1) | **Closed by PR-057 (2026-12-07)**: a zip of wheels from Uruguay's lock, installed with `--no-index --no-deps`; the fix needed neither L6 nor a job image. Filed 2026-09-22 at PR-046's scoping, moved here 2026-09-23. `--additional-python-modules = "great-expectations==${var.great_expectations_version}"` pins the version and nothing beneath it, so the gate's dependency set is resolved fresh every Thursday and recorded nowhere — there is no artifact to hash. Pinning ~40 packages into that argument is the wrong fix: it is a production change that adds to a start-up already burning ~21 min of a 60-min timeout in its worst observed case (PR-033.1/.2). The right fix is to ship GX inside the artifact (a job image, or vendored into `--extra-py-files`), which removes the resolution *and* the start-up together. **Pairs with L6** — same root cause, same move. |
 | L8 | Incremental Gold: the four tables + the three aggregates (was PR-043.2 / .3) | Moved here 2026-09-23. Fault C from the 2026-09-14 audit. **PR-043.1 stays on the path** and is the gate for this: it measures bytes scanned and projects to 2× and 10× Silver, and "keep the full rebuild" is a verdict it is allowed to reach. Do this when 043.1's numbers say the rebuild has stopped being a rounding error. **043.1 has now run (2026-09-27) and the verdict is KEEP** — Athena's 10 MiB-per-query minimum holds the whole year at $0.019 even at 10× Silver, so the three tripwires in `docs/runbooks/PR-043-gold-incremental-spike.md` §8 are what should reopen this, not the calendar. The plan is already written at PR-043.2/.3 — including the one thing not to lose, that `INSERT INTO` collides with PR-042's generations and the collision must be resolved in writing before any SQL changes. |
 
 ---
@@ -4301,3 +4328,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 054 | **The code bucket keeps its previous versions** — `lambda-code-zip-prod` (the extractor zip and layer, the Glue artifacts, Uruguay's DQ script and wheels) gets versioning, a Terraform-declared public-access block, and a lifecycle that expires noncurrent versions after 90 days. Finding C of the 2026-10-24 security audit, the last one open | **applied + verified** (2026-11-23, after G4) — the reviewed plan `3/0/0` applied as is; versioning `Enabled`, the four public-access flags on, the lifecycle rule enabled; the main stack and `terraform/uy` both plan `No changes` afterwards. Three checkov findings leave the baseline | [PR #177](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/177) |
 | 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **merged + verified** (2026-12-07): one manual run, all seven tables swapped together, three partitions dropped per partitioned table, `e8dc`'s generation retired · `.3` **merged + applied** (2026-12-10) after the scheduled run of that day came out green on the same silver; applied `0/3/4`, plan afterwards `No changes`; the Step Functions role holds no Lake Formation grant and `gold/` only `run=` generations | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) · [PR #201](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/201) · [PR #203](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/203) |
 | 056 | **The deployed locks are audited** — Dependabot and the dependency graph do not read `.lock` files, so deployed transitives went unwatched. `pip-audit` on every lock in CI and weekly; certifi and soupsieve bumped in three deployed locks. Filed at Parada 12 of the design review | **built**, plan `1/3/1` + UY fetch and silver, not applied | — |
+| 057 | **Santa Lucía's DQ gate stops installing from PyPI** — a PyPI outage was a false DQ failure and no gold; GX now comes from a zip of wheels built from Uruguay's lock, `--no-index --no-deps`. Closes L7. Filed at Parada 11 of the design review | **built**, plan `1/1/0`, not applied | — |

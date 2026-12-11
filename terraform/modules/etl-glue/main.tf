@@ -166,6 +166,27 @@ resource "aws_cloudwatch_log_group" "silver_dq" {
   }
 }
 
+# PR-057: great-expectations as a zip of wheels, uploaded by this apply. Uruguay's gate has run
+# this way since UY-043.4 (start-up 46-67 s); until now this one pip-installed GX from PyPI at
+# every start: ~21 minutes in the worst runs, and a PyPI outage on a Thursday was a false
+# "silver failed quality" alert with no gold that week.
+#
+# Built by scripts/build_dq_package.sh (`make build`) from requirements/uy-dq.lock, the same
+# closure Uruguay installs, so both countries validate with one GX resolution. It must exist
+# before `terraform plan`, which hashes it. source_hash, not etag: at ~48 MB the upload is
+# multipart, and a multipart ETag is not the file's MD5, so etag would plan a change every run.
+# The path is a variable from the root, not a literal here: `terraform validate` evaluates
+# filemd5() on a literal and fails in CI, where nothing is built.
+
+resource "aws_s3_object" "dq_wheels" {
+  count = var.enable_silver_dq ? 1 : 0
+
+  bucket      = var.code_bucket
+  key         = var.dq_wheels_key
+  source      = var.dq_wheels_path
+  source_hash = filemd5(var.dq_wheels_path)
+}
+
 resource "aws_glue_job" "silver_dq" {
   # Gated so the stack is deployable BEFORE `make build` has produced and uploaded the two
   # job artifacts. Without this, a fresh clone must either upload artifacts it has not built
@@ -199,13 +220,14 @@ resource "aws_glue_job" "silver_dq" {
     # entry point is the script above, which imports from it.
     "--extra-py-files" = "s3://${var.code_bucket}/${var.dq_lib_key}"
 
-    # great-expectations is pip-installed at job start rather than vendored into the zip,
-    # because it has compiled transitive dependencies that must be resolved for the job's
-    # interpreter, not for whatever machine ran the build script. pandas and pyarrow are
-    # deliberately NOT listed: Glue 5.0 already ships them, and pinning them here would
-    # fight the runtime's own versions — the same reasoning as requirements/dq.txt, which
-    # is where the pin below comes from and must stay in sync with.
-    "--additional-python-modules" = "great-expectations==${var.great_expectations_version}"
+    # PR-057: great-expectations and what Glue 5.0 lacks, from the zip above, never from
+    # PyPI. pandas, numpy and pyarrow are Glue's own and are not in the zip. --no-deps is
+    # required, not a shortcut (UY-043.4.1): Glue's installer runs pip where the modules Glue
+    # ships are not visible as installed, so --no-index alone stops at the first of them a
+    # wheel asks for. The zip is already the whole pinned closure minus Glue's base; CI's
+    # `uy dq` job runs this gate's tests on Python 3.11 with exactly that base plus this zip.
+    "--additional-python-modules"       = "s3://${aws_s3_object.dq_wheels[0].bucket}/${aws_s3_object.dq_wheels[0].key}"
+    "--python-modules-installer-option" = "--no-index --no-deps"
 
     "--PARTITIONED_BUCKET" = var.partitioned_bucket_name
     "--SILVER_PREFIX"      = var.silver_prefix
