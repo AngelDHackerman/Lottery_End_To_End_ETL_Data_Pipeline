@@ -21,6 +21,24 @@
 
 **Nota (2026-11-25):** el Internet Archive (Wayback Machine) tampoco sirve. loteria.org.gt bloquea todas las IPs que no son de Guatemala, así que sus rastreadores nunca pudieron guardar esas páginas. Lo intenté yo mismo. Por eso es probable que mi dataset sea hoy la copia más vieja que existe de los resultados completos de esta lotería.
 
+**Verificación (2026-12-09): calendarios oficiales 2024–2026 contra plata.** Pasé las tres imágenes de `images/listado_sorteos_202{4,5,6}.jpg` a una lista (151 sorteos: 118 ordinarios, 3031–3148, y 33 extraordinarios, 385–417, sin huecos en la numeración) y la comparé con `silver_sorteos_sorteos` (`year IN ('2024','2025','2026')`, 128 filas, 35 KB escaneados en `lottery-wg`).
+
+| Resultado | Cuántos | Cuáles |
+| --- | --- | --- |
+| En el calendario y en plata, con la misma fecha | 128 | Todo desde el Ordinario 3046 (2024-06-01) y el Extraordinario 390 (2024-06-08) hasta el Ordinario 3145 (2026-12-05) |
+| En el calendario y no en plata, ya jugados | 20 | Enero a mayo de 2024: Ordinarios 3031–3045 y Extraordinarios 385–389 |
+| Todavía no jugados | 3 | Ordinarios 3146 (12-12), 3147 (12-19) y 3148 (12-30) |
+| Con otra fecha que la del calendario | 0 | |
+| En plata y no en el calendario | 0 | |
+| Duplicados en plata | 0 | |
+
+- **Los 20 de enero a mayo de 2024 nunca se bajaron.** `raw/year=2024/` tiene los mismos 30 sorteos que plata, así que no se perdieron en el transform ni están en cuarentena. El lago empieza en junio de 2024, que ya era lo que decía el EDA, pero ahora está comprobado contra la lista oficial. Hoy ya no están en el sitio (guarda unos 6 meses), así que la única forma de tenerlos sería el periódico.
+- **Desde junio de 2024 no falta ningún sorteo y todas las fechas coinciden.** Es la respuesta a la pregunta 4 con números: 128 de 128.
+- Lo que muestra el calendario: los ordinarios van en sábado, menos el 3148, que es un **miércoles** (30/12/2026). Los extraordinarios de enero y julio van en domingo. En 2025 no hubo sorteo el 19 de abril (Semana Santa).
+- **Ojo con el 3148:** se juega el miércoles 30 y la corrida es el jueves 31 a las 12:00 de Guatemala. Si el sitio todavía no lo publicó, entra el jueves 7 de enero. No se pierde, porque el sitio lo guarda meses, pero ese día la corrida puede traer 0 sorteos nuevos sin que sea un error.
+
+**Respuesta corta, versión con evidencia:** "Desde junio de 2024, 128 de 128: crucé cada sorteo de plata contra los calendarios oficiales que publica la lotería y no falta ninguno ni hay fechas distintas. Los cinco meses anteriores no los tengo porque el proyecto empezó después y el sitio ya los había borrado."
+
 ## Parada 2 — Los scrapers y la extracción (2026-11-25)
 
 ### ¿Qué haría falta para agregar un tercer país?
@@ -100,8 +118,55 @@
 - **El bucket simple** se creó para leer los datos sin particiones desde notebooks; nunca se usó en serio. Se retiró porque cada sorteo se escribía dos veces (*Fault A* de la auditoría de 2026-09-14) y se borró el 2026-10-22. Los notebooks pueden leer desde Athena.
 - **`processed/` está muerto.** 267 objetos (1.8 MB) que nadie escribe desde PR-012, cuando el transformer pasó a `silver/`. Le cuelgan, todo fuera de Terraform: 2 tablas Glue (`premios_premios`, `sorteos_sorteos`), 2 crawlers sin schedule (última corrida 2025-12-14) y 3 ubicaciones en Lake Formation. Ningún código lo lee. PR-012 lo dejó "por precaución" y nadie volvió a revisarlo.
   - **Decisión:** retirarlo en un PR chico, en orden: crawlers → tablas → ubicaciones de Lake Formation → objetos (estos con root, por el `Deny`).
+  - **Inventario (2026-12-09, solo lectura).** Lo que hay que borrar, completo:
+    - **S3:** 267 objetos (1,8 MB), 267 versiones y 0 marcadores de borrado. Hay que borrar versiones, no llaves, y como root. El último sorteo que entró fue el Ordinario 3106 (2025-12-08); la última escritura, al día siguiente, reescribió el 3102. Son 78 sorteos (2024 y 2025) y **los 78 están también en `silver/`**, tanto en sorteos como en premios. Borrarlo no pierde ningún sorteo.
+    - **Crawlers:** `lottery-premios-crawler` y `lottery-sorteos-crawler`, sin schedule, última corrida el 2025-12-14.
+    - **Tablas:** `premios_premios` y `sorteos_sorteos` en `lottery_santalucia_db`, 78 particiones cada una. Ninguna vista las usa (`silver_lineage` y `silver_lineage_runs` leen las tablas `silver_*`).
+    - **Lake Formation:** 3 ubicaciones registradas (`processed`, `processed/premios` y `processed/sorteos`, en modo híbrido). Tienen grants `DATA_LOCATION_ACCESS` para mi usuario admin y para el rol de los crawlers, y las 2 tablas tienen grants para ese mismo rol. Los grants se revocan antes de quitar el registro.
+    - **Lo que NO se toca:** el rol de los crawlers, porque también lo usan los crawlers de plata y está en Terraform, y su política de S3, que da acceso al bucket entero y no nombra `processed/`. Tampoco hay que cambiar código ni Terraform: todo esto ya estaba fuera del estado. Es el PR #207 (PR-058): el runbook, la foto de las 267 versiones en `docs/inventory/` y los comentarios de `modules/catalog` y `modules/observability` que decían que `processed/` "se conserva". Se ejecuta después de los deploys de #203, #204 y #205.
+  - **Hallazgo aparte (2026-12-09):** Lake Formation todavía tiene registradas 2 ubicaciones del bucket del proyecto cripto. El bucket ya no existe (404), así que son registros huérfanos de la baja del 2026-11-29, con 5 grants `DATA_LOCATION_ACCESS` colgando: 4 sobre esas ubicaciones (mi usuario admin y el rol del crawler cripto) y 1 mío sobre otro bucket cripto, que tampoco existe y nunca estuvo registrado. No están en el repo ni en Terraform.
+    - **Lo hago yo, después de los deploys de #203 a #205,** con mi usuario admin. Primero se revocan los grants y después se quita el registro. Hay que correrlo con `bash`, no con zsh (por cómo cada shell parte las palabras):
+
+      ```bash
+      bash <<'EOF'
+      # 1. Revocar cada grant DATA_LOCATION_ACCESS sobre algo "crypto" (incluye uno sobre un bucket que nunca se registró)
+      aws lakeformation list-permissions --resource-type DATA_LOCATION \
+        --query 'PrincipalResourcePermissions[?contains(Resource.DataLocation.ResourceArn, `crypto`)].[Principal.DataLakePrincipalIdentifier, Resource.DataLocation.ResourceArn]' \
+        --output text |
+      while read -r who loc; do
+        aws lakeformation revoke-permissions --principal DataLakePrincipalIdentifier="$who" \
+          --resource "{\"DataLocation\":{\"ResourceArn\":\"$loc\"}}" --permissions DATA_LOCATION_ACCESS
+      done
+      # 2. Quitar los registros
+      for loc in $(aws lakeformation list-resources --query 'ResourceInfoList[?contains(ResourceArn, `crypto`)].ResourceArn' --output text); do
+        aws lakeformation deregister-resource --resource-arn "$loc"
+      done
+      EOF
+      ```
+
+    - **Al final tiene que dar 0 y 0:**
+
+      ```bash
+      aws lakeformation list-resources --query 'length(ResourceInfoList[?contains(ResourceArn, `crypto`)])'
+      aws lakeformation list-permissions --resource-type DATA_LOCATION --query 'length(PrincipalResourcePermissions[?contains(Resource.DataLocation.ResourceArn, `crypto`)])'
+      ```
+
+      Si un `revoke` dice que el grant no existe (puede pasar con un rol ya borrado), no importa: lo que cuenta son los dos ceros.
+  - **Rarezas para revisar después:** el bucket de resultados de Athena también está registrado en Lake Formation, con el rol de los crawlers y sin modo híbrido. Además, los notebooks viejos apuntan a `processed/` de un bucket que ya no existe (`lottery-raw-data-prod`).
 - **Tablas: Terraform vs crawler.** Yo recordaba que Uruguay estaba en Terraform y Santa Lucía en crawler, pero ya no es así: los esquemas de plata de los dos países están en Terraform (Santa Lucía desde PR-045.2, importado). La diferencia real está en las particiones: Santa Lucía las registra con un crawler (con el esquema bloqueado) y Uruguay usa *partition projection*, sin crawler. El oro, en los dos, lo crea el pipeline (CTAS o Lambda), no Terraform.
   - **Decisión:** medir *partition projection* para Santa Lucía en un PR aparte. Quitaría 2 crawlers y el paso de polling de Step Functions. Hay que medirlo antes porque `sorteo` es texto y un rango amplio haría que una consulta sin filtro revise miles de prefijos.
+  - **Medición (2026-12-09): no conviene.** AWS da el criterio: *"If more than half of your projected partitions are empty, it is recommended that you use traditional partitions"* (documentación de Athena, partition projection). Lo medí con los datos reales, sin crear nada en AWS:
+
+    | Tabla | Proyectadas | Con datos | Llenas |
+    | --- | --- | --- | --- |
+    | Santa Lucía, `year` 2024–2026 × `sorteo` 390–3145 | 8.268 | 128 | **1,5 %** |
+    | Santa Lucía, con rangos hasta 2030 (para no tocarlos en 4 años) | 21.070 | 128 | **0,6 %** |
+    | Uruguay `silver_draws` (`country` × `game` × `year` 2006–2040) | 105 | 63 | 60 % |
+
+    - **Por qué Santa Lucía da tan mal:** la proyección multiplica todas las combinaciones. `sorteo` tiene dos series separadas (extraordinarios 385–417 y ordinarios 3031–3148) con un hueco de 2.600 números en el medio, y cada sorteo vive en un solo año. Así que casi todas las combinaciones `year × sorteo` están vacías. Uruguay funciona porque sus claves son pocas y densas (3 juegos y años).
+    - **Las otras variantes tampoco sirven.** `injected` hace fallar cualquier consulta que no filtre por `sorteo`, y el CTAS del oro lee todo. `enum` obliga a editar la tabla cada semana, que es justo lo que se quería evitar. Un `storage.location.template` no puede omitir `year`: AWS exige un placeholder por cada columna de partición.
+    - **Lo que sí lograría el objetivo** (quitar los 2 crawlers y el polling de Step Functions): que el transformer registre él mismo las particiones que acaba de escribir (`glue:BatchCreatePartition`). Sabe exactamente cuáles son, y el esquema ya está fijo en Terraform desde PR-045.2. Es una idea, no está medida. **Decidido 2026-12-09: se decide después de ML.** El ahorro es chico: los crawlers cuestan unos $0,60 al mes. La ganancia real es quitar el paso de polling, que ya dio un bug (el READY viejo).
+    - **Respuesta de jurado:** "¿Por qué Uruguay usa partition projection y Guatemala crawlers?" → "Porque AWS recomienda proyección solo si al menos la mitad de las particiones proyectadas tienen datos. Uruguay tiene el 60 %; Guatemala tendría el 1,5 %, por cómo se numeran los sorteos."
 
 ## Parada 4 — La transformación a plata (2026-11-27)
 
@@ -981,3 +1046,110 @@ flowchart TB
 **Respuesta corta:** "Esos PDF traen cédulas. Lo que no se descarga no se puede filtrar. El bloqueo vive en código, no en un YAML, para que un error de configuración no lo apague, y ningún cliente de Uruguay puede saltárselo."
 
 - Ley 18.331 como contexto, sin pretender una conclusión legal.
+
+## Pendiente: jueves 2026-12-10 — revisar la corrida y cerrar PR-055
+
+- [x] **Revisar la corrida programada** (arranca a las 15:00 hora local). Es la primera programada sobre el Builder y la primera que reconstruye oro sobre el mismo silver (el 3145 ya entró el lunes). Lo esperado: SUCCEEDED, `BuildGold` en una sola tarea, las 7 tablas en una generación nueva con `20261207T214843Z` como respaldo, las mismas filas (128 / 67.593 / 100 / 32 / 170 / 1.078 / 31), `694f…` retirado y `gold/` en 27 objetos. Si entra un sorteo nuevo, cambian las filas y no es un error.
+  - **Resultado:** SUCCEEDED en 6 minutos. No hubo sorteo nuevo (el extractor devolvió `file: null`). Se cumplió todo lo esperado: generación `20261210T180625Z`, mismas filas, `694f…` retirado de las 7 tablas, `gold/` en 27 objetos y ninguna alarma.
+- [x] **Si sale verde:** merge de #203 (PR-055.3) y `make deploy`. El plan esperado es 0/4/4, más 7 objetos que dejan de estar en Terraform sin borrarse.
+  - **Resultado:** el plan dio 0/4/4 + 7, como se esperaba. El apply real fue **0/3/4**: el cambio de la Lambda `gold_purge` era fantasma (cuando cambia `module.iam`, Terraform solo puede leer el zip durante el apply, y al leerlo el hash era el mismo). El plan de después dio `No changes`.
+- [x] **Paso manual 1 (runbook PR-055.3 §4a), con `<perfil-admin>`:** revocar los grants de creador de Lake Formation que el rol de Step Functions conserva en las 7 tablas `gold_*`. Terraform nunca los gestionó. Al final debe quedar 0 grants para ese rol.
+  - **Resultado:** eran exactamente los 14 del runbook (7 de tabla y 7 de columnas). Al final quedaron 0.
+- [x] **Paso manual 2 (§4b), como root en CloudShell:** borrar las versiones de `sql/gold/` (21) y de la estructura plana de `gold/` (13). Hay que borrar versiones, no llaves, porque el bucket tiene versionado. Al final `gold/` queda solo con generaciones `run=`.
+  - **Resultado:** en `sql/gold/` había **14 versiones, no 21**. La regla de lifecycle del bucket guarda solo 1 versión no vigente por archivo. Cuando PR-055.2 reescribió los 7 SQL, la versión más vieja de cada uno pasó a ser la segunda no vigente y S3 la expiró. Nadie más escribió ahí. Borré 14 + 13 y quedaron 0 en los dos prefijos. `gold/` tiene ahora 14 objetos: 2 generaciones de 7.
+  - **Docs:** PR #208 (roadmap + §7 del runbook, que ahora espera 14), mergeado.
+- **Lección:** cuando un runbook cuenta versiones en un bucket con lifecycle, el conteo puede bajar solo con el tiempo. Si el número no coincide, primero hay que revisar las reglas de lifecycle y las fechas.
+
+## Pendiente: después del jueves — los otros dos PRs y lo que sigue
+
+Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runbook, y nunca un jueves entre 17:30 y 19:00 UTC. Antes de cada merge, rebasar sobre master: los tres chocan en `roadmap.md`.
+
+- [x] **#204 (PR-056): pip-audit sobre los `.lock` + certifi 2026.11.20 y soupsieve 4.1.4.** Runbook `docs/runbooks/PR-056-deps-audit.md`. **Rebasado, mergeado y desplegado en los dos países el 2026-12-10.**
+  - Santa Lucía: `make deploy`, plan esperado 1/3/1: se reemplaza la capa del extractor, que solo difiere en certifi y soupsieve.
+    - **Resultado:** comparé el zip desplegado con el nuevo y solo cambiaban certifi y soupsieve. El apply fue **1/2/1**: otra vez el fantasma de `gold_purge`, ahora porque cambiaba el módulo del extractor. El extractor quedó con la capa `:9` y el plan de después dio `No changes`.
+  - Uruguay: `make uy-silver-push && make uy-tf-plan && make uy-deploy`: el zip del fetch y la imagen silver.
+    - **Resultado:** el plan dio **0/5/0**, no 2 cambios. Los 3 extra:
+      - **La Lambda gold de UY:** cambio real. Recibe el `Builder` de PR-055.1 y PR-055.1.1, que nunca se había desplegado en Uruguay. Está diseñado para que las tablas de UY, sin particiones, hagan las mismas llamadas que antes.
+      - **El zip de wheels del gate de UY:** solo cambió nuestro wheel `sorteos`, por `gold.py` y `lambda_gold.py`, que el job de calidad no usa. Los wheels de terceros son idénticos.
+      - **La política IAM del pipeline:** fantasma, porque cita los ARN de las Lambdas que cambiaban.
+    - El apply fue **0/4/0**, el plan de después dio `No changes` y las 3 Lambdas quedaron `Active`.
+  - **Lección:** un plan puede traer cambios de PRs viejos que nunca se desplegaron en ese stack. Antes de aplicar, hay que revisar qué commits tocaron los archivos de cada recurso desde el último deploy.
+  - [ ] Verificar: la siguiente corrida de cada país sale verde (UY: la noche del 2026-12-10; SL: el jueves 2026-12-17).
+    - **UY: verde** (2026-12-11, ver abajo). Falta SL el 2026-12-17.
+  - [x] El check `deps audit` salió verde en master después del merge.
+  - [x] Decidir: ¿`deps audit (pip-audit on the locks)` pasa a ser check obligatorio en el ruleset Protect-master? Hay que darle **Save changes** al pie de la página.
+    - **Resultado:** sí, obligatorio desde el 2026-12-11. El primer intento no quedó guardado (faltó **Save changes**); el segundo sí. Revisado por API: 11 checks obligatorios, todos con origen GitHub Actions.
+- [x] **#205 (PR-057): el gate de calidad de SL instala GX desde un zip de wheels, ya no desde PyPI.** Runbook `docs/runbooks/PR-057-sl-dq-wheels.md`.
+  - El primer CI falló en `terraform validate`: `filemd5()` sobre una ruta fija, sin el zip construido. Lo arreglé pasando la ruta como variable raíz. Revisar que el CI quede en verde antes del merge.
+    - **Resultado:** rebasado el 2026-12-11 (solo chocó `roadmap.md`) y todo el CI en verde, `terraform validate` incluido. Mergeado ese mismo día.
+  - `make deploy`, plan esperado 1/1/0: se crea el zip en S3 y cambian dos argumentos del job.
+    - **Resultado:** el plan dio **1/1/0**, sin el fantasma de `gold_purge`. Se aplicó el plan guardado: **1/1/0**, y el plan de después dio `No changes`. `make upload-glue` volvió a subir 3 archivos que ya eran idénticos en S3.
+  - Verificar con una corrida del job de calidad sola (§3; solo lee silver). Lo esperado: SUCCEEDED, PASS, la primera línea del script ~1 min después del arranque, nada de PyPI.
+    - **Resultado:** SUCCEEDED y PASS con los mismos conteos que la corrida del 12-10 (sorteos: 15 expectativas, 128 filas; premios: 14 expectativas, 134.810 filas). Nada de PyPI. **El arranque no se cumplió:** 87 s, contra 79 s de la última corrida con PyPI. Instalar GX bajó de 26 s a 7 s, pero el resto del arranque de Glue fue más lento esta vez. Los ~21 minutos eran los peores casos de septiembre; últimamente PyPI respondía rápido. Lo que gana el PR es que PyPI caído o lento ya no puede romper el gate.
+  - Con eso, más adelante se puede bajar `dq_timeout_minutes` de 60.
+    - Todavía no: una corrida sola es ruido. La del jueves 2026-12-17 es la segunda medición.
+  - **Docs:** PR #209 (roadmap + resultados en los runbooks de PR-056 y PR-057), mergeado el 2026-12-11.
+- [ ] **Limpiar los worktrees** cuando se mergee cada PR: ~~`../wt-055-3`~~ (borrado 2026-12-10), ~~`../wt-pip-audit`~~ (borrado 2026-12-10), ~~`../wt-sl-dq-wheels`~~ (borrado 2026-12-11), ~~`../wt-docs-056-057`~~ (#209, borrado 2026-12-11), `../wt-sl-calendar` (#206) y `../wt-processed` (#207). Cada uno tiene una copia de `backend.hcl` y `terraform.tfvars` (están en `.gitignore`). Las ramas de #205 y #209 también se borraron en GitHub.
+
+## Pendiente: viernes 2026-12-11
+
+- [x] **Revisar la corrida nocturna de Uruguay del 2026-12-10** (23:30 de Montevideo). Es la primera con certifi y soupsieve nuevos y con el `Builder` de PR-055.1 en la Lambda gold.
+  - **Resultado:** SUCCEEDED en 4 minutos, como las noches anteriores, y ninguna alarma. Las 3 Lambdas se desplegaron unas 4 horas antes, así que fue la primera corrida con el código nuevo.
+    - Fetch: 9 pedidos, trajo las dos Quinielas del jueves 12-10 (los jueves no hay 5 de Oro).
+    - Plata: los sorteos de 2026 pasaron de 610 a 612, con 0 en cuarentena y 0 huecos abiertos.
+    - GX: SUCCEEDED (78 s cobrados).
+    - Oro: las 6 tablas se publicaron juntas en una generación nueva, con las mismas filas que la noche anterior (1.260 / 44 / 44 / 276 / 6.276 / 44), y se retiró la generación del 12-09. El `Builder` funciona en Uruguay.
+  - **Hallazgo: faltan los pozos del 5 de Oro desde el 12-02.** Ver la sección de abajo.
+- [x] **Si sale verde:** rebasar #205 (PR-057) sobre master, porque choca en `roadmap.md`, y seguir su runbook.
+  - **Resultado:** hecho; ver #205 arriba.
+- [ ] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9` y con el rol de Step Functions reducido (ya sin Athena, Glue ni S3 de oro).
+
+**Pendientes de las paradas que siguen abiertos** (ninguno empezado):
+
+- Retirar `module.network` (Parada 9): VPC, subredes y endpoint sin uso. Cuesta $0 y al aplicarlo es un destroy.
+- Sacar el bucket de datos del secreto (Parada 9): el extractor y el transformer leerían `PARTITIONED_BUCKET`, y el rol de Glue perdería el acceso al secreto. Después de un jueves verde, yo edito el secreto a mano.
+- Candado del state en el bucket (`use_lockfile`) y el state de bootstrap al bucket (Parada 10), con calma y sin deploys pendientes.
+- ~~Medir partition projection para silver de SL (Parada 6)~~ **Hecho 2026-12-09: no conviene** (1,5 % de particiones llenas; ver Parada 3). Queda la idea de que el transformer registre sus particiones.
+- Retirar `processed/` (Parada 6): **runbook listo en #207 (PR-058)**, se corre después de #203 a #205. Mismo momento: limpiar los registros cripto de Lake Formation (comandos en Parada 3).
+- Después: preguntas de jurado y el puente a ML (que sigue en pausa hasta que termine mi README).
+- **Mediados de enero de 2027: el calendario oficial 2027 de Santa Lucía.** Sale un par de semanas después de año nuevo. Guardarlo como `images/listado_sorteos_2027.jpg`, agregar sus filas a `docs/santa-lucia/calendario_sorteos.csv` (ordinarios desde 3149 y extraordinarios desde 418) y repetir el cruce con plata (los pasos están en `docs/santa-lucia/README.md`, PR #206).
+- **Idea para después de ML: manifiesto de Santa Lucía.** El CSV del calendario como lista de lo que debería existir, con un aviso si falta un sorteo mientras el sitio todavía lo muestra. Decidido el 2026-12-09 no hacerlo todavía: los controles actuales (corrida, dead-man de 7 días, recuperación manual) no dejaron pasar ningún hueco desde junio de 2024 (128 de 128).
+
+## Viernes 2026-12-11 — pozos de Uruguay y `deps audit`
+
+### Faltan los pozos del 5 de Oro desde el 12-02
+
+- **Qué pasa:** los sorteos de 5 de Oro del 12-02, 12-06 y 12-09 no tienen link de pozos. Hasta el 11-29, el link aparecía a la noche siguiente.
+- **No es nuestro parser:** en el HTML que guardamos de esos días no hay ningún link a `invalidas/`. Falta la fila entera de PDFs, incluidos los `DET_INVALIDAS`. El sitio no los publicó. Lo revisé con el bronce que ya estaba en S3, sin pedirle nada al sitio.
+- **Por qué recién aparece el 12-09 en el reporte:** `awaiting_pozos` solo lista los días que ya salieron de la ventana de 7 días.
+- **Qué pasa si nunca los publican:** el pipeline vuelve a pedir cada página durante 14 días (`POZOS_WAIT_DAYS`). Los últimos intentos son el 12-15 (para el 12-02), el 12-19 (12-06) y el 12-22 (12-09). Después deja de intentar **sin avisar**: ninguna alarma mira esto. Mientras tanto, `gold_pool_dynamics` no crece (6.276 filas el 12-09 y el 12-10).
+- **Decisión (2026-12-11):** esperar sin hacer nada y revisar el lunes 12-14, antes de que se cierre la ventana del 12-02.
+
+### ¿Qué es `deps audit`?
+
+**Respuesta corta:** "Es el check de CI que agregó PR-056. Corre `pip-audit` sobre cada `requirements/*.lock`, o sea, sobre las versiones exactas de lo que se despliega, y lo compara con la base pública de vulnerabilidades conocidas. Si una versión está afectada, el check sale rojo. Existe porque Dependabot solo lee los `.txt`, y ahí no aparecen las dependencias indirectas: soupsieve viene con beautifulsoup4 y certifi con requests, así que nadie las miraba."
+
+- **Cuándo corre:** en cada PR, en cada push a master, los lunes y a mano.
+- **Excepción:** `uy-dq-glue-base.lock` solo se reporta, no falla. Son los paquetes que AWS ya trae en Glue 5.0, y esos no los puedo actualizar yo.
+- **Dependabot no cambió:** sigue leyendo solo los `.txt` y abre PRs que suben versiones. `deps audit` solo avisa; el arreglo es manual: subir la versión en el `.lock` y volver a desplegar, como en PR-056.
+- **Quién la hace:** `pip-audit` la mantiene la PyPA (Python Packaging Authority, los mismos de pip). La escribió Trail of Bits con apoyo de Google y después la cedieron a la PyPA. Los datos vienen de PyPI, que los toma de la PyPA Advisory Database en formato OSV. La versión está fijada en el workflow (`pip-audit==2.10.1`). *(Esto lo dijo Claude de memoria, salvo la versión y la fuente, que salen del workflow; verificarlo en el repo pypa/pip-audit antes de usarlo en la charla.)*
+
+### ¿Qué cambia si `deps audit` es obligatorio?
+
+**Respuesta corta:** "En los dos casos el check corre y se ve rojo. Lo único que cambia es si GitHub deja mergear mientras está rojo. Lo hice obligatorio: en un proyecto donde trabajo solo, un rojo que no bloquea se termina ignorando."
+
+| | No obligatorio | Obligatorio (desde 2026-12-11) |
+|---|---|---|
+| Un PR que agrega un paquete vulnerable | Se ve rojo, pero se puede mergear | No se puede mergear hasta actualizar el lock |
+| Sale un CVE nuevo en un paquete que ya tengo | El check del lunes sale rojo y avisa | **Todos** los PRs quedan bloqueados, incluso los de docs, hasta actualizarlo |
+| Un CVE sin versión corregida | Ruido rojo | Bloquea todo hasta excluirlo a propósito en el workflow (`--ignore-vuln <ID>` con un comentario del porqué) |
+
+- **Cómo se agrega:** Settings → Rules → Rulesets → Protect-master → *Require status checks to pass* → **+ Add checks** → buscar `deps audit` → elegir `deps audit (pip-audit on the locks)` con origen **GitHub Actions** → **Save changes** al pie de la página. Sin ese último clic no se guarda nada y GitHub no avisa. *Require branches to be up to date* se queda apagado.
+- **Efecto en #206 y #207:** se abrieron antes de que existiera el workflow, así que `deps audit` nunca corrió en ellos y GitHub los va a mostrar como *"Expected — Waiting for status"*. Se arregla solo con el rebase sobre master que igual necesitan: el push hace correr el check.
+- **Ya estaba hecho:** los checks de Uruguay (`terraform validate (terraform/uy)`, `uy dq` y `uy silver`) ya eran obligatorios. El pendiente de la Parada 12 está cerrado.
+
+### Lo que sigue
+
+- [ ] **Lunes 2026-12-14:** ¿aparecieron los pozos del 12-02? Si no, decidir antes del 12-15. Ese día también corre por primera vez el `deps audit` de los lunes.
+- [ ] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9`, el rol de Step Functions reducido y GX desde el zip. Medir el arranque del job de calidad (segunda medición para `dq_timeout_minutes`).
+- [ ] **Después del 12-17:** rebasar y correr #207 (PR-058, retirar `processed/`, que ya no espera a #203–#205) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
