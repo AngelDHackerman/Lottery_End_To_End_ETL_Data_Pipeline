@@ -4195,6 +4195,31 @@ fetch zip, the UY silver image, the UY gate's wheels) were watched by nobody.
 >   silver image.
 > - Not done: making the check required (owner's call, runbook §3).
 
+> **PR-056 applied (2026-12-10).** #204 rebased onto master, merged and deployed in both
+> stacks; `deps audit` green on master after the merge.
+>
+> - Santa Lucía: the deployed layer zip compared with the new one first: only certifi and
+>   soupsieve differ. Applied **1 added, 2 changed, 1 destroyed**, not the planned `1/3/1`: the
+>   fourth was the `gold_purge` phantom again (a change in the extractor's module defers the
+>   data source), and once read its hash matched. The extractor is on the new layer version;
+>   `terraform plan` afterwards: **No changes**.
+> - Uruguay: the plan was **0/5/0**, not the 2 updates the runbook predicted. The three
+>   extra: the gold Lambda, a real change, since it receives the `Builder` of PR-055.1 and
+>   PR-055.1.1, never deployed in this stack (designed so that UY's unpartitioned tables make
+>   the same calls as before); the gate's wheels zip, where only our `sorteos` wheel changed
+>   (`gold.py`, `lambda_gold.py`, which the gate does not import) and every third-party wheel
+>   is identical; and the pipeline's IAM policy, a phantom that quotes the changing Lambdas'
+>   ARNs. Applied **0/4/0**; plan afterwards **No changes**; the three Lambdas `Active`.
+> - **Lesson:** a plan can carry changes of older PRs that never reached that stack. Before
+>   applying, list the commits that touched each resource's files since its last deploy.
+> - **UY run of 2026-12-10** (the first on the new certifi, soupsieve 4 and the `Builder`):
+>   **SUCCEEDED** in 4 minutes. Fetch 9 requests, silver 2026 at 612 draws (two Quinielas
+>   more), 0 quarantine, 0 open gaps, GX `SUCCEEDED`; gold swapped all six tables together onto a
+>   new generation with the same row counts as the night before
+>   (1,260 / 44 / 44 / 276 / 6,276 / 44) and retired the 2026-12-09 generation. No alarm.
+> - Still to see: the Santa Lucía run of 2026-12-17, the first on the new layer. Still the
+>   owner's call: making `deps audit` a required check.
+
 ## PR-057 — Santa Lucía's DQ gate stops installing from PyPI
 **Filed at Parada 11 of the design review (2026-12-06). Closes Open later L7.**
 
@@ -4221,6 +4246,28 @@ since UY-043.4.
 >   job alone (it only reads silver), prediction in the runbook §3.
 > - Tests: 1,600 passed, 6 skipped; the new tests fail on `etag` instead of `source_hash`
 >   and on `--no-index` without `--no-deps`.
+
+> **PR-057 applied (2026-12-11).** #205 rebased onto master (only `roadmap.md` conflicted) and
+> merged. Tests on the rebased branch: **1,527** passed, 6 skipped: master's 1,524 plus the 3
+> new ones (the 1,600 above still counted `test_gold_purge.py`, which PR-055.3 deleted).
+>
+> - Plan **1/1/0** as predicted, no phantom; applied from the saved plan **1/1/0**;
+>   `make upload-glue` re-uploaded three artifacts already identical in S3 (md5 = ETag);
+>   plan afterwards **No changes**. The job's arguments read
+>   `--additional-python-modules s3://…/loteria_dq.gluewheels.zip` and
+>   `--python-modules-installer-option --no-index --no-deps`.
+> - One run of the DQ job alone (runbook §3): **SUCCEEDED**, `DQ RESULT: PASS`, silver_sorteos
+>   15 expectations / 128 rows, silver_premios 14 / 134,810 rows from 128 files: the counts of
+>   the 2026-12-10 scheduled run. The installer logs `Downloading zip of wheels`; nothing
+>   mentions PyPI.
+> - **Start-up, prediction missed:** the script's first line came **87 s** after `StartedOn`,
+>   not about one minute, and the 2026-12-10 run on PyPI had taken 79 s. The install itself
+>   went from 26 s (PyPI) to 7 s (zip, download included); the rest of the start-up was slower
+>   this time (Glue's bootstrap 33 s after start against 25 s, every other step a few seconds
+>   longer). The ~21 minutes were September's worst runs; lately PyPI answered fast. What the
+>   PR removes is the dependency: a slow or down PyPI no longer reaches the gate.
+> - `dq_timeout_minutes` stays at 60: one run is noise. The 2026-12-17 run, through the state
+>   machine, is the second sample.
 
 # Open later (deferred decisions)
 
@@ -4327,5 +4374,5 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | UY | **Uruguay extension (DNLQ)** — a second pipeline in the same repository for Uruguay's official draws (5 de Oro, Quiniela, Tómbola): its own code (`src/sorteos/`), data prefix (`uy/`), catalog database and Terraform stack (`terraform/uy/`). It has its own plan and tracker, [`roadmap-uruguay.md`](./roadmap-uruguay.md) (UY-000 … UY-050); this row only points to it. Nothing of Santa Lucía changes: no file under `src/loteria/` or the main `terraform/` stack is touched, the four Santa Lucía artifacts build byte-identical from `master` and from the merged tree, and its suite alone stays at 534 tests / 98.99 % | **merged** (2026-11-23): built on `loteria-uruguaya-test` and deployed since 2026-11-09; gate G4 met — the 14 unattended nightly runs from 2026-11-09 to 2026-11-22 all `SUCCEEDED`, with the five Uruguay alarms in `OK` throughout | — |
 | 054 | **The code bucket keeps its previous versions** — `lambda-code-zip-prod` (the extractor zip and layer, the Glue artifacts, Uruguay's DQ script and wheels) gets versioning, a Terraform-declared public-access block, and a lifecycle that expires noncurrent versions after 90 days. Finding C of the 2026-10-24 security audit, the last one open | **applied + verified** (2026-11-23, after G4) — the reviewed plan `3/0/0` applied as is; versioning `Enabled`, the four public-access flags on, the lifecycle rule enabled; the main stack and `terraform/uy` both plan `No changes` afterwards. Three checkov findings leave the baseline | [PR #177](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/177) |
 | 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **merged + verified** (2026-12-07): one manual run, all seven tables swapped together, three partitions dropped per partitioned table, `e8dc`'s generation retired · `.3` **merged + applied** (2026-12-10) after the scheduled run of that day came out green on the same silver; applied `0/3/4`, plan afterwards `No changes`; the Step Functions role holds no Lake Formation grant and `gold/` only `run=` generations | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) · [PR #201](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/201) · [PR #203](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/203) |
-| 056 | **The deployed locks are audited** — Dependabot and the dependency graph do not read `.lock` files, so deployed transitives went unwatched. `pip-audit` on every lock in CI and weekly; certifi and soupsieve bumped in three deployed locks. Filed at Parada 12 of the design review | **built**, plan `1/3/1` + UY fetch and silver, not applied | — |
-| 057 | **Santa Lucía's DQ gate stops installing from PyPI** — a PyPI outage was a false DQ failure and no gold; GX now comes from a zip of wheels built from Uruguay's lock, `--no-index --no-deps`. Closes L7. Filed at Parada 11 of the design review | **built**, plan `1/1/0`, not applied | — |
+| 056 | **The deployed locks are audited** — Dependabot and the dependency graph do not read `.lock` files, so deployed transitives went unwatched. `pip-audit` on every lock in CI and weekly; certifi and soupsieve bumped in three deployed locks. Filed at Parada 12 of the design review | **merged + applied** (2026-12-10): Santa Lucía `1/2/1` (the `gold_purge` phantom read back to the same hash), Uruguay `0/4/0` (it also shipped PR-055.1's `Builder` to the UY gold Lambda); both plans `No changes` afterwards; the UY run of that night green on all four steps. Still to see: Santa Lucía on 2026-12-17 | [PR #204](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/204) |
+| 057 | **Santa Lucía's DQ gate stops installing from PyPI** — a PyPI outage was a false DQ failure and no gold; GX now comes from a zip of wheels built from Uruguay's lock, `--no-index --no-deps`. Closes L7. Filed at Parada 11 of the design review | **merged + applied + verified** (2026-12-11): applied `1/1/0`, plan afterwards `No changes`; one run of the job alone PASS with the same counts, the install 26 s → 7 s and no PyPI; the total start-up did not move (87 s against 79 s), so `dq_timeout_minutes` stays until more runs are measured | [PR #205](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/205) |
