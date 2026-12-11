@@ -11,7 +11,9 @@ glue_crawlers_silver.tf, athena.tf}` via cross-state `terraform state rm` (legac
 - **Legacy `processed/` crawlers deleted from code** (`lottery-premios-crawler`,
   `lottery-sorteos-crawler`): they point at the `processed/` prefix the new transformer no
   longer writes. They were `state rm`'d (left unmanaged in AWS, deletable by hand whenever).
-  The underlying S3 prefix `processed/` is **preserved** (not deleted).
+  PR-012 preserved the underlying S3 prefix `processed/`; PR-058 retires it, with the
+  crawlers and their two tables, by hand
+  ([runbook](../../../docs/runbooks/PR-058-retire-processed.md)).
 - **`null_resource "run_glue_crawlers"` triggers deleted:** the Step Function starts the
   crawlers; apply-time triggers are not needed (they were already commented out since the
   PR-004 state reconstruction and never re-imported).

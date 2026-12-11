@@ -18,10 +18,9 @@
 locals {
   object_count_function_name = "lottery-object-count-${var.environment}"
 
-  # Passed to the Lambda as a comma-separated env var. `processed/` is deliberately absent:
-  # it is the orphaned legacy prefix from the crawlers PR-012 removed (267 objects, frozen),
-  # so charting it would add a permanently flat line and $0.60/month of metrics for a
-  # tombstone.
+  # Passed to the Lambda as a comma-separated env var. `processed/` was deliberately absent:
+  # it was the orphaned legacy prefix from the crawlers PR-012 removed (267 objects, frozen),
+  # and PR-058 retires it.
   object_count_prefix_csv = join(",", var.object_count_prefixes)
 }
 
