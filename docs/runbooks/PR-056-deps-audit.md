@@ -64,3 +64,37 @@ make uy-deploy
 - Optional: add `deps audit (pip-audit on the locks)` to master's required checks (Settings →
   Branches). Not done here: it would block every merge the day a CVE appears, which is the
   point, but it is the owner's call.
+
+## 4. Outcome (2026-12-10)
+
+**Santa Lucía.** Before the apply, the deployed layer zip compared with the new one: only
+certifi and soupsieve differ. The plan read `1/3/1`; applied **1 added, 2 changed,
+1 destroyed**. The missing update is the `gold_purge` phantom: a change in the extractor's
+module defers `data.archive_file.gold_purge` to apply time, and once read its hash matched the
+deployed zip. `terraform plan` afterwards: **No changes**.
+
+**Uruguay.** The plan was **0/5/0**, not the two updates §2 predicted:
+
+| Resource | Why |
+|---|---|
+| fetch Lambda | the new zip (certifi, soupsieve), as predicted |
+| silver Lambda | the new image tag, as predicted |
+| gold Lambda | real: the `Builder` of PR-055.1 and PR-055.1.1 had never been deployed in this stack; it is built so that UY's unpartitioned tables make the same calls as before |
+| the gate's wheels zip | only our `sorteos` wheel changed (`gold.py`, `lambda_gold.py`, not imported by the gate); every third-party wheel identical |
+| pipeline IAM policy | phantom: it quotes the ARNs of the Lambdas being updated |
+
+Applied **0/4/0**; plan afterwards **No changes**; the three Lambdas `Active`.
+
+**Lesson.** A plan can carry changes of older PRs that never reached that stack. Before
+applying, list the commits that touched each resource's files since its last deploy.
+
+**§3.**
+
+- The UY run of 2026-12-10 (23:30 Montevideo), the first on the new locks and on the
+  `Builder`: **SUCCEEDED** in 4 minutes. Fetch 9 requests; silver 2026 at 612 draws,
+  0 quarantine, 0 open gaps; GX `SUCCEEDED`; gold swapped all six tables together onto a new
+  generation, row counts unchanged (1,260 / 44 / 44 / 276 / 6,276 / 44), the 2026-12-09
+  generation retired. No alarm.
+- `deps audit` green on master after the merge.
+- Still to see: the Santa Lucía run of 2026-12-17, the first on the new layer, and the first
+  Monday run of the workflow. Required check: not done, the owner's call.

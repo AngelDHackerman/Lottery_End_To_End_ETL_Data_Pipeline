@@ -79,3 +79,34 @@ Then the next Thursday run, through the state machine, is the second proof.
 - **`ModuleNotFoundError` inside the script**: a dependency of GX that Glue does not ship and
   the lock does not carry. `make uy-dq-lock` resolves for Glue's target; read the missing name
   against `requirements/uy-dq-glue-base.lock`.
+
+## 5. Outcome (2026-12-11)
+
+**§2, deploy.** #205 rebased onto master (only `roadmap.md` conflicted) and merged. The plan
+read **1/1/0**, exactly the table above, with no `gold_purge` phantom. Applied from that saved
+plan: **1/1/0**. `make upload-glue` re-uploaded the three Glue artifacts, already identical in S3
+(md5 = ETag). `terraform plan` afterwards: **No changes**.
+
+**§3, one run of the job alone.**
+
+| Predicted | Seen |
+|---|---|
+| `SUCCEEDED`, verdict PASS, the counts of the last scheduled run | yes: silver_sorteos 15 expectations / 128 rows, silver_premios 14 / 134,810 rows from 128 files, as on 2026-12-10 |
+| first line of the script about one minute after `StartedOn` | **no: 87 s**. The 2026-12-10 run, still on PyPI, took 79 s |
+| no PyPI, no `No matching distribution found` | yes: the installer logs `Downloading zip of wheels`; nothing mentions PyPI |
+
+Where the 87 s went, against the 79 s of 2026-12-10:
+
+| Phase | 2026-12-10 (PyPI) | 2026-12-11 (zip) |
+|---|---|---|
+| `StartedOn` → Glue's bootstrap | 25 s | 33 s |
+| installing GX | 26 s | 7 s, download included |
+| everything else up to the script's first line | 28 s | 46 s |
+
+The install is the part this PR owns, and it went from 26 s to 7 s. The rest is Glue's own
+start-up, slower on this run. The ~21 minutes of §1 were September's worst runs; lately PyPI
+answered fast, so the total did not move. What the PR removes is the dependency: a slow or
+down PyPI no longer reaches the gate.
+
+`dq_timeout_minutes` stays at 60. The 2026-12-17 run, through the state machine, is the second
+sample.
