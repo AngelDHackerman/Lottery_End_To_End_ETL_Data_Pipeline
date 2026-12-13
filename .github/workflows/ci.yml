@@ -336,8 +336,10 @@ jobs:
       # -backend=false: validation needs the providers and the module graph, not the S3
       # state. This keeps CI free of AWS credentials entirely — nothing in this workflow
       # can read or touch the real account.
+      # -lockfile=readonly (PR-059): a provider that is not in the committed lock, or does
+      # not match its hashes, fails the job instead of being written into the lock.
       - name: terraform init
-        run: terraform -chdir=${{ matrix.directory }} init -backend=false -input=false
+        run: terraform -chdir=${{ matrix.directory }} init -backend=false -input=false -lockfile=readonly
 
       - name: terraform validate
         run: terraform -chdir=${{ matrix.directory }} validate
