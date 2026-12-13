@@ -4269,6 +4269,30 @@ since UY-043.4.
 > - `dq_timeout_minutes` stays at 60: one run is noise. The 2026-12-17 run, through the state
 >   machine, is the second sample.
 
+## PR-059 — Terraform installs only the providers the lock names
+**Filed 2026-12-13, prompted by the HashiCorp incident of December 2026.**
+
+**The trigger.** On 2026-12-05 two HashiCorp GitHub bot accounts pushed branches to 12 repos
+(Vault, Packer, the AWS/Azure/GCP providers) that read CI secrets; release-signing credentials
+are reported stolen. No published release is known to be tampered with, but a stolen signing
+key can sign a malicious one, and HashiCorp asked users to pause automated upgrades. (HCP
+Terraform was breached separately on 2026-12-09; this repo does not use it: state lives in S3.)
+
+**The gap.** All three `.terraform.lock.hcl` were already committed, and every lock predates
+the incident (main 2026-07-22, bootstrap 2026-07-01, uy 2026-11-11; aws 5.100.0, archive
+2.8.0 / 2.8.1). But no `init` said `-lockfile=readonly`, so a changed constraint or an
+`init -upgrade` would fetch a newer provider and rewrite the lock without anyone deciding to.
+
+> **PR-059 (2026-12-13).** No AWS change, nothing to apply.
+>
+> - `-lockfile=readonly` on every init: CI's `tf-validate` (all three roots), `make bootstrap`,
+>   `make tf-init`, `make uy-tf-init`, and the bootstrap README.
+> - Checked locally on Terraform 1.15.7: the three roots init with the flag and their locks stay
+>   byte-identical; a provider added to the config but missing from the lock fails with
+>   "Provider dependency changes detected"; `-upgrade` together with the flag is refused.
+> - Upgrading a provider is now a deliberate act: `terraform init -upgrade` by hand, review the
+>   lock diff, its own PR. Not before HashiCorp says the signing credentials are rotated.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4376,3 +4400,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 055 | **Santa Lucía's gold, all or nothing** — `BuildGold` publishes table by table with no row count, so a failure midway mixes two weeks and a bug can publish an empty table. Santa Lucía moves onto Uruguay's `sorteos.core.gold.Builder`: `.1` the Builder reads PR-042's slugs and drops old partition entries · `.2` Santa Lucía runs on it · `.3` clean-up. Filed at Parada 6 of the design review | `.1` **merged** (2026-12-06), no AWS change · `.1.1` **merged** (2026-12-06): the Builder finds Santa Lucía's folders (`gold/draw_summary/`, not `gold/gold_draw_summary/`) · `.2` **merged + verified** (2026-12-07): one manual run, all seven tables swapped together, three partitions dropped per partitioned table, `e8dc`'s generation retired · `.3` **merged + applied** (2026-12-10) after the scheduled run of that day came out green on the same silver; applied `0/3/4`, plan afterwards `No changes`; the Step Functions role holds no Lake Formation grant and `gold/` only `run=` generations | [PR #199](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/199) · [PR #200](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/200) · [PR #201](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/201) · [PR #203](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/203) |
 | 056 | **The deployed locks are audited** — Dependabot and the dependency graph do not read `.lock` files, so deployed transitives went unwatched. `pip-audit` on every lock in CI and weekly; certifi and soupsieve bumped in three deployed locks. Filed at Parada 12 of the design review | **merged + applied** (2026-12-10): Santa Lucía `1/2/1` (the `gold_purge` phantom read back to the same hash), Uruguay `0/4/0` (it also shipped PR-055.1's `Builder` to the UY gold Lambda); both plans `No changes` afterwards; the UY run of that night green on all four steps. Still to see: Santa Lucía on 2026-12-17 | [PR #204](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/204) |
 | 057 | **Santa Lucía's DQ gate stops installing from PyPI** — a PyPI outage was a false DQ failure and no gold; GX now comes from a zip of wheels built from Uruguay's lock, `--no-index --no-deps`. Closes L7. Filed at Parada 11 of the design review | **merged + applied + verified** (2026-12-11): applied `1/1/0`, plan afterwards `No changes`; one run of the job alone PASS with the same counts, the install 26 s → 7 s and no PyPI; the total start-up did not move (87 s against 79 s), so `dq_timeout_minutes` stays until more runs are measured | [PR #205](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/205) |
+| 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | in-progress | — |

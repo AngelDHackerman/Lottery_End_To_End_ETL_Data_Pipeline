@@ -16,11 +16,17 @@
 # scripts/build_glue_package.sh and build_dq_package.sh). Same default as those scripts.
 CODE_BUCKET ?= lambda-code-zip-prod
 
+# PR-059. Every init here runs with -lockfile=readonly: it installs exactly the providers the
+# committed .terraform.lock.hcl names, checks them against its hashes, and fails instead of
+# rewriting the lock. A provider moves only on purpose: `terraform init -upgrade` by hand (the
+# two flags cannot go together), read the lock's diff, commit it in its own PR. Prompted by the
+# December 2026 HashiCorp incident (release-signing credentials stolen from its CI).
+#
 # The bootstrap stack keeps LOCAL state (it creates the remote backend, so it cannot use
 # it). terraform/bootstrap/terraform.tfstate is gitignored — lose it and this target tries
 # to create a bucket that already exists.
 bootstrap: ## Create the remote Terraform state backend (PR-003/PR-039)
-	cd terraform/bootstrap && terraform init && \
+	cd terraform/bootstrap && terraform init -lockfile=readonly && \
 	  terraform apply -var="aws_account_id=$$(aws sts get-caller-identity --query Account --output text)"
 	@echo "Next: cp terraform/backend.hcl.example terraform/backend.hcl and fill in the bucket."
 
@@ -52,7 +58,7 @@ tf-init: ## terraform init the main stack against backend.hcl (PR-039)
 	@test -f terraform/backend.hcl || { \
 	  echo "terraform/backend.hcl is missing — cp terraform/backend.hcl.example terraform/backend.hcl"; \
 	  exit 1; }
-	cd terraform && terraform init -backend-config=backend.hcl -input=false
+	cd terraform && terraform init -backend-config=backend.hcl -input=false -lockfile=readonly
 
 # `build` is a prerequisite, not a suggestion: filemd5/filebase64sha256 read the Lambda
 # zips at PLAN time (PR-019), so an apply without a fresh build ships whatever zip was last
@@ -397,7 +403,7 @@ uy-tf-init: ## terraform init the UY stack (terraform/uy/) against its own state
 	  echo "terraform/uy/backend.hcl names the main stack's state; remove its key line"; \
 	  exit 1; }
 	cd terraform/uy && terraform init -backend-config=backend.hcl \
-	  -backend-config=key=uy/terraform.tfstate -reconfigure -input=false
+	  -backend-config=key=uy/terraform.tfstate -reconfigure -input=false -lockfile=readonly
 
 # The plan is saved and checked before anyone can apply it: this stack only ever adds UY
 # resources (roadmap Fase 5), so any destroy or replace in it stops here, before review.

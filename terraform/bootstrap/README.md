@@ -15,7 +15,7 @@ backend, so it can't depend on it). You run it **once** per account.
 
 ```bash
 cd terraform/bootstrap
-terraform init
+terraform init -lockfile=readonly   # providers exactly as .terraform.lock.hcl pins them
 terraform apply -var="aws_account_id=<YOUR_12_DIGIT_ACCOUNT_ID>"
 # region defaults to us-east-1; override with -var="aws_region=..."
 ```
