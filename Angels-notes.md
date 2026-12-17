@@ -1074,8 +1074,8 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
       - **La política IAM del pipeline:** fantasma, porque cita los ARN de las Lambdas que cambiaban.
     - El apply fue **0/4/0**, el plan de después dio `No changes` y las 3 Lambdas quedaron `Active`.
   - **Lección:** un plan puede traer cambios de PRs viejos que nunca se desplegaron en ese stack. Antes de aplicar, hay que revisar qué commits tocaron los archivos de cada recurso desde el último deploy.
-  - [ ] Verificar: la siguiente corrida de cada país sale verde (UY: la noche del 2026-12-10; SL: el jueves 2026-12-17).
-    - **UY: verde** (2026-12-11, ver abajo). Falta SL el 2026-12-17.
+  - [x] Verificar: la siguiente corrida de cada país sale verde (UY: la noche del 2026-12-10; SL: el jueves 2026-12-17).
+    - **UY: verde** (2026-12-11, ver abajo). **SL: verde** (2026-12-17, ver abajo).
   - [x] El check `deps audit` salió verde en master después del merge.
   - [x] Decidir: ¿`deps audit (pip-audit on the locks)` pasa a ser check obligatorio en el ruleset Protect-master? Hay que darle **Save changes** al pie de la página.
     - **Resultado:** sí, obligatorio desde el 2026-12-11. El primer intento no quedó guardado (faltó **Save changes**); el segundo sí. Revisado por API: 11 checks obligatorios, todos con origen GitHub Actions.
@@ -1088,6 +1088,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
     - **Resultado:** SUCCEEDED y PASS con los mismos conteos que la corrida del 12-10 (sorteos: 15 expectativas, 128 filas; premios: 14 expectativas, 134.810 filas). Nada de PyPI. **El arranque no se cumplió:** 87 s, contra 79 s de la última corrida con PyPI. Instalar GX bajó de 26 s a 7 s, pero el resto del arranque de Glue fue más lento esta vez. Los ~21 minutos eran los peores casos de septiembre; últimamente PyPI respondía rápido. Lo que gana el PR es que PyPI caído o lento ya no puede romper el gate.
   - Con eso, más adelante se puede bajar `dq_timeout_minutes` de 60.
     - Todavía no: una corrida sola es ruido. La del jueves 2026-12-17 es la segunda medición.
+    - **Segunda medición (2026-12-17): 86 s**, casi igual que los 87 s del 12-11. Decidí esperar una tercera, la del jueves 2026-12-24, antes de bajarlo.
   - **Docs:** PR #209 (roadmap + resultados en los runbooks de PR-056 y PR-057), mergeado el 2026-12-11.
 - [ ] **Limpiar los worktrees** cuando se mergee cada PR: ~~`../wt-055-3`~~ (borrado 2026-12-10), ~~`../wt-pip-audit`~~ (borrado 2026-12-10), ~~`../wt-sl-dq-wheels`~~ (borrado 2026-12-11), ~~`../wt-docs-056-057`~~ (#209, borrado 2026-12-11), `../wt-sl-calendar` (#206) y `../wt-processed` (#207). Cada uno tiene una copia de `backend.hcl` y `terraform.tfvars` (están en `.gitignore`). Las ramas de #205 y #209 también se borraron en GitHub.
 
@@ -1102,7 +1103,8 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
   - **Hallazgo: faltan los pozos del 5 de Oro desde el 12-02.** Ver la sección de abajo.
 - [x] **Si sale verde:** rebasar #205 (PR-057) sobre master, porque choca en `roadmap.md`, y seguir su runbook.
   - **Resultado:** hecho; ver #205 arriba.
-- [ ] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9` y con el rol de Step Functions reducido (ya sin Athena, Glue ni S3 de oro).
+- [x] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9` y con el rol de Step Functions reducido (ya sin Athena, Glue ni S3 de oro).
+  - **Resultado:** verde. Ver la sección del jueves 2026-12-17 al final.
 
 **Pendientes de las paradas que siguen abiertos** (ninguno empezado):
 
@@ -1150,6 +1152,70 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
 
 ### Lo que sigue
 
-- [ ] **Lunes 2026-12-14:** ¿aparecieron los pozos del 12-02? Si no, decidir antes del 12-15. Ese día también corre por primera vez el `deps audit` de los lunes.
-- [ ] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9`, el rol de Step Functions reducido y GX desde el zip. Medir el arranque del job de calidad (segunda medición para `dq_timeout_minutes`).
+- [x] **Lunes 2026-12-14:** ¿aparecieron los pozos del 12-02? Si no, decidir antes del 12-15. Ese día también corre por primera vez el `deps audit` de los lunes.
+  - **Resultado (revisado el 2026-12-17):** no aparecieron, y la ventana del 12-02 se cerró. Ver la sección de abajo. El `deps audit` programado corrió y salió verde.
+- [x] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9`, el rol de Step Functions reducido y GX desde el zip. Medir el arranque del job de calidad (segunda medición para `dq_timeout_minutes`).
+  - **Resultado:** verde, con 86 s de arranque. Ver la sección de abajo.
 - [ ] **Después del 12-17:** rebasar y correr #207 (PR-058, retirar `processed/`, que ya no espera a #203–#205) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
+
+## Jueves 2026-12-17 — corrida de Santa Lucía y pozos de Uruguay
+
+Todo lo revisé en solo lectura: el historial de Step Functions, los logs de Glue, CloudWatch y GitHub.
+
+### La corrida de Santa Lucía: verde
+
+- **SUCCEEDED en 6 minutos** (15:00 a 15:06 hora local) y ninguna alarma fuera de OK. Es la primera corrida con la capa `:9`, con el rol de Step Functions reducido y con GX instalado desde el zip. Las tres cosas funcionaron.
+- **Entró un sorteo nuevo: el Ordinario 3146.** Por eso cambian las filas de tres tablas de oro, y no es un error.
+
+| Tabla de oro | 12-10 | 12-17 |
+|---|---|---|
+| `gold_draw_summary` | 128 | 129 |
+| `gold_winning_number_frequency` | 67.593 | 67.788 |
+| `gold_terminations` | 100 | 100 |
+| `gold_letters_distribution` | 32 | 32 |
+| `gold_geo_winnings` | 170 | 170 |
+| `gold_vendor_leaderboard` | 1.078 | 1.079 |
+| `gold_time_series` | 31 | 31 |
+
+- **Oro:** las 7 tablas cambiaron juntas a la generación `20261217T180632Z`, y se retiró `20261207T214843Z`.
+- **Gate de calidad:** PASS. Sorteos: 15 expectativas y 129 filas. Premios: 14 expectativas y 135.704 filas.
+
+### Arranque del job de calidad: segunda medición
+
+| | 12-10 (PyPI) | 12-11 (zip, job solo) | 12-17 (zip, corrida programada) |
+|---|---|---|---|
+| Primera línea del script | 79 s | 87 s | **86 s** |
+| Instalar GX | 26 s | 7 s | ~9 s |
+| Duración del job (`ExecutionTime`) | 82 s | 103 s | 84 s |
+
+- **Decisión (2026-12-17):** `dq_timeout_minutes` se queda en 60 hasta una tercera medición, la del jueves 2026-12-24. Con dos mediciones de 86–87 s, bajarlo a 15 minutos parece seguro, pero no hay apuro.
+
+### Pozos del 5 de Oro: el sitio volvió, el del 12-02 se perdió
+
+Lo saqué de los reportes del fetch de cada noche, sin pedirle nada al sitio:
+
+- **El sitio volvió a publicar los pozos desde el 12-13.** Los del 12-13 y el 12-16 se bajaron la misma noche del sorteo.
+- **El del 12-02 se perdió.** El 12-15 todavía estaba en `awaiting_pozos`, y en la corrida del 12-16 salió de la lista sin haberse bajado, sin ningún aviso. Pasó lo que estaba previsto.
+- **Los del 12-06 y el 12-09 siguen en espera.** Hasta la noche del 12-16, el sitio no había completado esas páginas viejas. Sus últimos reintentos son el 12-19 y el 12-22.
+- **En plata ya están marcados.** Los sorteos 2933 (12-02), 2934 (12-06) y 2935 (12-09) tienen `draw_number_inferred` en `dq_flags`, y el 2936 (12-13) y el 2937 (12-16) salieron sin marca. Lo comprobé en Athena (en `lottery_uy_db`, `year` es un entero y va sin comillas):
+
+  ```sql
+  SELECT draw_date, draw_number, dq_flags
+  FROM lottery_uy_db.silver_draws
+  WHERE game = '5_de_oro' AND year = 2026 AND draw_date >= DATE '2026-11-25'
+  ORDER BY draw_date;
+  ```
+
+- **Decisión (2026-12-17):** aceptar la pérdida. Esos sorteos se quedan con el número inferido, como los 2924 a 2926, que tampoco tuvieron PDF de pozos. Por ahora no voy a hacer un refetch a mano ni a agregar una alarma. Si llegan los pozos del 12-06 o del 12-09, la marca se va sola.
+- **Lección:** el pipeline deja de esperar un pozo sin avisar. Hoy eso solo se ve leyendo el reporte del fetch o viendo que `gold_pool_dynamics` no crece.
+
+### `deps audit` del lunes
+
+- Corrió y salió verde. El cron dice lunes a las 11:17 UTC, pero GitHub lo lanzó el martes 12-15 a las 08:43 UTC: los workflows programados pueden atrasarse.
+- Dependabot abrió el #212 (sube `codeql-action` a 4.39.6). No es de HashiCorp, así que el congelamiento de Terraform (PR-059) no lo frena.
+
+### Lo que sigue
+
+- [ ] **Ahora:** rebasar y correr #207 (PR-058, retirar `processed/`) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09 antes de que se cierre su ventana. Si no llegan, quedan inferidos como el 12-02.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
