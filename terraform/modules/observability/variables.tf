@@ -105,7 +105,7 @@ variable "object_count_lambda_role_arn" {
 }
 
 variable "object_count_prefixes" {
-  description = "S3 prefixes to count, one metric series each. The trailing slash matters (it is the S3 prefix); the Layer dimension is the name with slashes stripped. `processed/` is excluded on purpose — it is the frozen legacy prefix orphaned by PR-012."
+  description = "S3 prefixes to count, one metric series each. The trailing slash matters (it is the S3 prefix); the Layer dimension is the name with slashes stripped. `processed/` is excluded on purpose — the frozen legacy prefix orphaned by PR-012 and retired by PR-058."
   type        = list(string)
   default     = ["raw/", "silver/", "gold/"]
 }
