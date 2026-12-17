@@ -81,11 +81,11 @@ machine `lottery-etl-pipeline-prod` every Thursday at 18:00 UTC:
 Lake Formation and IAM both guard the data, and a bucket policy denies every delete except to
 the account root and the one role that retires old Gold generations.
 
-The pipeline runs entirely outside the VPC. A network module is still deployed with NAT off,
-but nothing uses it.
+The pipeline runs entirely outside any VPC. The VPC that SageMaker Studio once used was retired
+in PR-060.
 
 The infrastructure is in [`terraform/`](./terraform/), split into modules (`storage`,
-`network`, `iam`, `etl-lambda`, `etl-glue`, `catalog`, `orchestration`, `lake-formation`,
+`iam`, `etl-lambda`, `etl-glue`, `catalog`, `orchestration`, `lake-formation`,
 `observability`). The code is in [`src/loteria/`](./src/loteria/).
 
 ## Data quality
@@ -166,8 +166,8 @@ Three details behind those numbers:
   ([measured in PR-043.1](./sql/gold/README.md)).
 - **Proxy:** about 175 of the 1,000 scrape.do credits in the monthly plan, counting the
   weekly run and the canary.
-- **Network:** $0 with `enable_internet = false`, the default. Turning the NAT gateway on
-  costs about $32 a month and the pipeline does not need it.
+- **Network:** $0. The pipeline runs outside any VPC, so it needs no NAT gateway (about $32 a
+  month) and no interface endpoints.
 
 ## Uruguay extension (DNLQ)
 

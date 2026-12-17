@@ -16,28 +16,8 @@ variable "environment" {
   default     = "prod"
 }
 
-# Subnet AZs for the network module (PR-008). Defaults match the deployed prod
-# subnets; changing them would try to REPLACE the subnets, so keep them pinned.
-variable "aws_availability_zone_a" {
-  description = "AZ for the first private subnet and the public subnet."
-  type        = string
-  default     = "us-east-1a"
-}
-
-variable "aws_availability_zone_b" {
-  description = "AZ for the second private subnet."
-  type        = string
-  default     = "us-east-1b"
-}
-
 # --- Opt-in toggles (wired up in the PRs noted; declared early so the root plan
 #     is stable as modules land). ---
-
-variable "enable_internet" {
-  description = "Create the NAT/IGW egress path in the network module. TODO PR-008."
-  type        = bool
-  default     = false
-}
 
 variable "alert_email" {
   description = "Address subscribed to the alerts SNS topic. Empty (the default) creates NO subscription, which means PR-025's six alarms fire into a topic with zero subscribers — working alarms, silent inbox. Set it in the gitignored terraform.tfvars, never in terraform.tfvars.example (that file is public). AWS then emails a confirmation link that MUST be clicked; Terraform cannot confirm it, and reports the resource created either way — so a green apply is not proof that alerts will arrive. See terraform.tfvars.example and docs/runbooks/PR-028-alert-email.md."

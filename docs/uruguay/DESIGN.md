@@ -1063,7 +1063,7 @@ recursos de UY.
 | Estado de la ingesta | sin manifiesto | DynamoDB `lottery-uy-manifest-<env>` (D28, P16) |
 | Cómputo | Lambda en zip con un layer, Glue | Lambda fetch en zip, Lambda silver en imagen de ECR (D29), Glue 5.0 para GX (D30) |
 | Horario | regla de EventBridge en UTC (jueves 18:00) | EventBridge Scheduler, 23:30 `America/Montevideo` (D27) |
-| Red | fuera de la VPC; NAT solo con `enable_internet` | fuera de la VPC (D26) |
+| Red | fuera de la VPC (la VPC sin uso se retiró en PR-060) | fuera de la VPC (D26) |
 
 ### Por qué `uy/` arriba y no dentro de cada capa (D24)
 
