@@ -169,8 +169,8 @@ something stayed behind: read it before going on.
 
 ## 5. Predicted state after all of it
 
-- `aws s3 ls s3://lottery-partitioned-storage-prod/` lists `gold/`, `raw/`, `silver/` and `uy/`
-  (and `sql/` until PR-055.3 §4b empties it), without `processed/`.
+- `aws s3 ls s3://lottery-partitioned-storage-prod/` lists `gold/`, `raw/`, `silver/` and `uy/`,
+  without `processed/` (PR-055.3 §4b emptied `sql/` on 2026-12-10).
 - Four crawlers become two: `lottery-premios-silver-crawler` and
   `lottery-sorteos-silver-crawler`.
 - `lottery_santalucia_db` has no `premios_premios` or `sorteos_sorteos`.
