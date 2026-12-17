@@ -1,7 +1,7 @@
 # Final inventory of s3://lottery-partitioned-storage-prod/processed/ — PR-058
 # Listed (UTC):  2026-12-09, read-only, before the owner's purge
 # AWS account:   <account-id>
-# Deleted (UTC): pending (runbook docs/runbooks/PR-058-retire-processed.md §4d)
+# Deleted (UTC): 2026-12-17, by root in CloudShell (runbook docs/runbooks/PR-058-retire-processed.md §4d); afterwards 0 versions, 0 delete markers
 Current objects: 267
 Versions:        267
 Delete markers:  0
