@@ -125,6 +125,7 @@
     - **Lake Formation:** 3 ubicaciones registradas (`processed`, `processed/premios` y `processed/sorteos`, en modo híbrido). Tienen grants `DATA_LOCATION_ACCESS` para mi usuario admin y para el rol de los crawlers, y las 2 tablas tienen grants para ese mismo rol. Los grants se revocan antes de quitar el registro.
     - **Lo que NO se toca:** el rol de los crawlers, porque también lo usan los crawlers de plata y está en Terraform, y su política de S3, que da acceso al bucket entero y no nombra `processed/`. Tampoco hay que cambiar código ni Terraform: todo esto ya estaba fuera del estado. Es el PR #207 (PR-058): el runbook, la foto de las 267 versiones en `docs/inventory/` y los comentarios de `modules/catalog` y `modules/observability` que decían que `processed/` "se conserva". Se ejecuta después de los deploys de #203, #204 y #205.
   - **Hallazgo aparte (2026-12-09):** Lake Formation todavía tiene registradas 2 ubicaciones del bucket del proyecto cripto. El bucket ya no existe (404), así que son registros huérfanos de la baja del 2026-11-29, con 5 grants `DATA_LOCATION_ACCESS` colgando: 4 sobre esas ubicaciones (mi usuario admin y el rol del crawler cripto) y 1 mío sobre otro bucket cripto, que tampoco existe y nunca estuvo registrado. No están en el repo ni en Terraform.
+    - **Hecho el 2026-12-17:** se revocaron los 5 grants, se quitaron los 2 registros y el chequeo dio 0 y 0. Ver la sección del 2026-12-17 al final.
     - **Lo hago yo, después de los deploys de #203 a #205,** con mi usuario admin. Primero se revocan los grants y después se quita el registro. Hay que correrlo con `bash`, no con zsh (por cómo cada shell parte las palabras):
 
       ```bash
@@ -1090,7 +1091,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
     - Todavía no: una corrida sola es ruido. La del jueves 2026-12-17 es la segunda medición.
     - **Segunda medición (2026-12-17): 86 s**, casi igual que los 87 s del 12-11. Decidí esperar una tercera, la del jueves 2026-12-24, antes de bajarlo.
   - **Docs:** PR #209 (roadmap + resultados en los runbooks de PR-056 y PR-057), mergeado el 2026-12-11.
-- [ ] **Limpiar los worktrees** cuando se mergee cada PR: ~~`../wt-055-3`~~ (borrado 2026-12-10), ~~`../wt-pip-audit`~~ (borrado 2026-12-10), ~~`../wt-sl-dq-wheels`~~ (borrado 2026-12-11), ~~`../wt-docs-056-057`~~ (#209, borrado 2026-12-11), `../wt-sl-calendar` (#206) y `../wt-processed` (#207). Cada uno tiene una copia de `backend.hcl` y `terraform.tfvars` (están en `.gitignore`). Las ramas de #205 y #209 también se borraron en GitHub.
+- [x] **Limpiar los worktrees** cuando se mergee cada PR: ~~`../wt-055-3`~~ (borrado 2026-12-10), ~~`../wt-pip-audit`~~ (borrado 2026-12-10), ~~`../wt-sl-dq-wheels`~~ (borrado 2026-12-11), ~~`../wt-docs-056-057`~~ (#209, borrado 2026-12-11), ~~`../wt-sl-calendar`~~ (#206, borrado 2026-12-17) y ~~`../wt-processed`~~ (#207, borrado 2026-12-17). Cada uno tiene una copia de `backend.hcl` y `terraform.tfvars` (están en `.gitignore`). Las ramas de #205 y #209 también se borraron en GitHub.
 
 ## Pendiente: viernes 2026-12-11
 
@@ -1112,7 +1113,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
 - Sacar el bucket de datos del secreto (Parada 9): el extractor y el transformer leerían `PARTITIONED_BUCKET`, y el rol de Glue perdería el acceso al secreto. Después de un jueves verde, yo edito el secreto a mano.
 - Candado del state en el bucket (`use_lockfile`) y el state de bootstrap al bucket (Parada 10), con calma y sin deploys pendientes.
 - ~~Medir partition projection para silver de SL (Parada 6)~~ **Hecho 2026-12-09: no conviene** (1,5 % de particiones llenas; ver Parada 3). Queda la idea de que el transformer registre sus particiones.
-- Retirar `processed/` (Parada 6): **runbook listo en #207 (PR-058)**, se corre después de #203 a #205. Mismo momento: limpiar los registros cripto de Lake Formation (comandos en Parada 3).
+- ~~Retirar `processed/` (Parada 6)~~ **Hecho 2026-12-17** (#207, PR-058), con la limpieza de los registros cripto de Lake Formation. Ver la sección del 2026-12-17 al final.
 - Después: preguntas de jurado y el puente a ML (que sigue en pausa hasta que termine mi README).
 - **Mediados de enero de 2027: el calendario oficial 2027 de Santa Lucía.** Sale un par de semanas después de año nuevo. Guardarlo como `images/listado_sorteos_2027.jpg`, agregar sus filas a `docs/santa-lucia/calendario_sorteos.csv` (ordinarios desde 3149 y extraordinarios desde 418) y repetir el cruce con plata (los pasos están en `docs/santa-lucia/README.md`, PR #206).
 - **Idea para después de ML: manifiesto de Santa Lucía.** El CSV del calendario como lista de lo que debería existir, con un aviso si falta un sorteo mientras el sitio todavía lo muestra. Decidido el 2026-12-09 no hacerlo todavía: los controles actuales (corrida, dead-man de 7 días, recuperación manual) no dejaron pasar ningún hueco desde junio de 2024 (128 de 128).
@@ -1156,7 +1157,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
   - **Resultado (revisado el 2026-12-17):** no aparecieron, y la ventana del 12-02 se cerró. Ver la sección de abajo. El `deps audit` programado corrió y salió verde.
 - [x] **Jueves 2026-12-17:** la corrida de Santa Lucía. Es la primera con la capa `:9`, el rol de Step Functions reducido y GX desde el zip. Medir el arranque del job de calidad (segunda medición para `dq_timeout_minutes`).
   - **Resultado:** verde, con 86 s de arranque. Ver la sección de abajo.
-- [ ] **Después del 12-17:** rebasar y correr #207 (PR-058, retirar `processed/`, que ya no espera a #203–#205) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
+- [x] **Después del 12-17:** rebasar y correr #207 (PR-058, retirar `processed/`, que ya no espera a #203–#205) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
 
 ## Jueves 2026-12-17 — corrida de Santa Lucía y pozos de Uruguay
 
@@ -1216,6 +1217,44 @@ Lo saqué de los reportes del fetch de cada noche, sin pedirle nada al sitio:
 
 ### Lo que sigue
 
-- [ ] **Ahora:** rebasar y correr #207 (PR-058, retirar `processed/`) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
+- [x] **Ahora:** rebasar y correr #207 (PR-058, retirar `processed/`) y #206 (el calendario). Mismo momento: limpiar los registros cripto de Lake Formation.
+  - **Resultado:** hecho el mismo 2026-12-17. Ver la sección de abajo.
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09 antes de que se cierre su ventana. Si no llegan, quedan inferidos como el 12-02.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
+
+## Jueves 2026-12-17 (noche) — `processed/` retirado y Lake Formation limpio
+
+Mergeé #206 (el calendario), #207 (PR-058) y #213 (estas notas). Claude mergeó #212 (Dependabot: `codeql-action/upload-sarif` de 4.39.5 a 4.39.6, con el CI en verde) cuando se lo pedí.
+
+### PR-058: retirar `processed/`
+
+Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada paso terminó con su chequeo en cero.
+
+| Paso | Quién | Qué se hizo | Chequeo |
+|---|---|---|---|
+| §3 (solo lectura) | Claude | 267 versiones y 0 delete markers, como en el inventario del 12-09; ningún sorteo solo en `processed/`; ninguna vista lee las dos tablas | Limpio |
+| §4a | Claude, usuario admin | Borró `lottery-premios-crawler` y `lottery-sorteos-crawler` | Quedan solo los 2 crawlers de plata |
+| §4b | Claude, usuario admin | Revocó los grants del rol del crawler sobre `premios_premios` y `sorteos_sorteos` (de tabla y de columnas) y borró las dos tablas, con sus 78 particiones cada una | 0 grants; las dos tablas dan `EntityNotFoundException` |
+| §4c | Claude, usuario admin | Revocó los 5 grants de ubicación (3 de mi usuario y 2 del rol del crawler) y quitó las 3 ubicaciones de `processed` de Lake Formation | 0 y 0 |
+| §4d | Yo, root en CloudShell | Borré las 267 versiones | 0 versiones y 0 delete markers |
+
+- **Lo que predice el §5 se cumplió:** la raíz del bucket muestra solo `gold/`, `raw/`, `silver/` y `uy/`; Athena sigue leyendo plata (`silver_sorteos_sorteos`: 129 sorteos); `make tf-plan` dio `No changes`, porque nada de esto estaba en Terraform.
+- **Lo que no se tocó:** el rol `glue-crawler-role` y su política de S3, porque también los usan los crawlers de plata y están en Terraform.
+- **El inventario** quedó con la fecha del borrado: `docs/inventory/lottery-partitioned-storage-prod_processed_2026-12-09.txt`. Solo lleva la fecha y no la hora: el bucket no registra eventos de datos en CloudTrail.
+- **Si algo resultara leer `processed/`:** todos los sorteos están en `silver/`, más nuevos y con linaje, así que hay que apuntarlo a las tablas `silver_*`. El inventario dice exactamente qué archivos había.
+
+### Lake Formation: los registros cripto
+
+- Lo que había coincidía con la Parada 3: 5 grants `DATA_LOCATION_ACCESS` (4 sobre las 2 ubicaciones cripto y 1 mío sobre el bucket cripto de bronce, que nunca estuvo registrado) y 2 registros.
+- Claude corrió los comandos de la Parada 3 tal cual, con `bash`. El chequeo final dio **0 y 0**. Con eso, la baja del proyecto cripto quedó cerrada del todo.
+- **En Lake Formation quedan solo 3 ubicaciones registradas, todas de este proyecto:** `silver`, `uy/silver` y el bucket de resultados de Athena. Esta última sigue siendo una rareza para revisar después (Parada 3).
+
+### Respuesta corta para la charla
+
+"¿Cómo borras algo de producción que no está en Terraform? Con un runbook: primero un inventario y chequeos de solo lectura que tienen que dar un número exacto, después los pasos de lo más reversible a lo menos reversible, cada uno con su chequeo en cero, y el borrado de datos al final, como root, porque la política del bucket no deja borrar a nadie más."
+
+### Lo que sigue
+
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
+- Pendientes de las paradas que siguen abiertos: retirar `module.network`, sacar el bucket de datos del secreto, `use_lockfile` y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML.
