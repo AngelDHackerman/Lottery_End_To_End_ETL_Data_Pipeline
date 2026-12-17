@@ -4293,6 +4293,28 @@ the incident (main 2026-07-22, bootstrap 2026-07-01, uy 2026-11-11; aws 5.100.0,
 > - Upgrading a provider is now a deliberate act: `terraform init -upgrade` by hand, review the
 >   lock diff, its own PR. Not before HashiCorp says the signing credentials are rotated.
 
+## PR-060 — The unused `network` module is retired
+**Filed 2026-12-17, from the design review (Parada 9).**
+
+**The gap.** `module.network` (a VPC, three subnets, two route tables, three associations and an
+S3 gateway endpoint) existed for SageMaker Studio, its only consumer. PR-052 removed SageMaker
+on 2026-10-25 and nothing has used the network since: the pipeline runs outside any VPC by
+design (D26). It cost $0, since the NAT path behind `enable_internet` was never on, but it was
+infrastructure nobody used that still had to be explained.
+
+> **PR-060 (2026-12-17).** Built and planned; not applied. Runbook:
+> [`docs/runbooks/PR-060-retire-network.md`](docs/runbooks/PR-060-retire-network.md).
+>
+> - The `module "network"` block, its three root variables (`aws_availability_zone_a/b`,
+>   `enable_internet`), `terraform/modules/network/` and its 3 accepted checkov findings go.
+> - Read from the account first: the VPC holds no ENI, only the default security group, no
+>   IGW or NAT, and the account has no leftover SageMaker EFS. So nothing outside the state
+>   can block the delete.
+> - Plan on the branch: **0 to add, 0 to change, 10 to destroy**, all `module.network.*`, with
+>   no build churn.
+> - README, the diagram, `vpc-separation.md` and `docs/uruguay/DESIGN.md` stop describing a
+>   deployed VPC.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4402,3 +4424,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 057 | **Santa Lucía's DQ gate stops installing from PyPI** — a PyPI outage was a false DQ failure and no gold; GX now comes from a zip of wheels built from Uruguay's lock, `--no-index --no-deps`. Closes L7. Filed at Parada 11 of the design review | **merged + applied + verified** (2026-12-11): applied `1/1/0`, plan afterwards `No changes`; one run of the job alone PASS with the same counts, the install 26 s → 7 s and no PyPI; the total start-up did not move (87 s against 79 s), so `dq_timeout_minutes` stays until more runs are measured. Second sample, the scheduled run of 2026-12-17: 86 s; a third on 2026-12-24 before lowering it | [PR #205](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/205) |
 | 058 | **The legacy `processed/` prefix is retired** — the pre-PR-012 Parquet copy (267 versions, every draw also in `silver/`) and what hung off it, all outside Terraform: 2 crawlers, 2 Glue tables with their Lake Formation grants, 3 Lake Formation locations with 5 grants. Runbook only, every step by hand | **merged + done** (2026-12-17): §3 checks clean (267 versions / 0 markers, nothing only in `processed/`, no view reads the tables); §4a–c by the admin user, each ending at 0; §4d by root, 0 versions and 0 markers left; Athena still reads Silver, `terraform plan` `No changes`. Same day, the 2 orphan Lake Formation locations of the retired crypto project and their 5 grants removed | [PR #207](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/207) |
 | 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | **merged** (2026-12-13): no AWS change; no Terraform CLI or provider upgrade until HashiCorp says the signing keys are rotated | [PR #211](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/211) |
+| 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | in-progress (2026-12-17): built and planned; apply pending | [PR-060 runbook](docs/runbooks/PR-060-retire-network.md) |

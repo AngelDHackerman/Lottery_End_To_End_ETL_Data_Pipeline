@@ -2,8 +2,8 @@
 ### Separation of VPC and Serverless Services
 
 > ⚠️ **Historical.** SageMaker Studio was removed in PR-052 (2026-10-25), so nothing described
-> below as running inside the VPC exists any more. The network module is still deployed, with
-> NAT off, and has no consumers.
+> below as running inside the VPC exists any more. PR-060 (2026-12-17) retired the network
+> module too, so the VPC itself is gone. The pipeline runs outside any VPC (Uruguay's D26).
 
 In this project, **SageMaker Studio runs inside a private VPC** connected to S3 via a **VPC Gateway Endpoint**, which allows for local data exploration and analysis from Jupyter notebooks **without requiring internet access**.
 

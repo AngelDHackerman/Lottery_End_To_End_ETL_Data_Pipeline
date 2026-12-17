@@ -55,7 +55,7 @@
 (function (global) {
   "use strict";
 
-  /* Marcos de contexto: plano de control, cuenta AWS, VPC. */
+  /* Marcos de contexto: plano de control, cuenta AWS y la nota de que no hay VPC. */
   const ZONES = [
     {x:24,  y:126, w:352, h:300, cls:"gh",  label:"PLANO DE CONTROL · GITHUB ACTIONS", color:"var(--soft)"},
     {x:400, y:126, w:976, h:600, cls:"aws", label:"CUENTA AWS · us-east-1", color:"var(--ink)"},
@@ -192,11 +192,11 @@
     {x:44,  y:482, t:"ni siquiera el estado remoto."}
   ];
 
-  /* Las dos líneas de texto dentro del marco de la VPC. */
+  /* Las dos líneas de texto del marco que dice que no hay VPC (PR-060 la retiró). */
   const VPC_LABELS = {
     x: 440,
-    title: {y: 666, t: "VPC 10.0.0.0/16 · NAT APAGADO · SIN CONSUMIDORES"},
-    note:  {y: 688, t: "El extractor no tiene vpc_config y Glue no tiene connection. SageMaker, su único consumidor posible, se eliminó en PR-052."}
+    title: {y: 666, t: "SIN VPC · EL PIPELINE CORRE FUERA DE CUALQUIER VPC"},
+    note:  {y: 688, t: "El extractor no tiene vpc_config y Glue no tiene connection. La VPC de SageMaker (PR-052) se retiró en PR-060."}
   };
 
   /* La NO-conexión entre el plano de control y la cuenta: línea tachada. Es a propósito:

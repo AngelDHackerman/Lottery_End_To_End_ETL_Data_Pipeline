@@ -121,24 +121,6 @@
             ]
         },
         {
-            "file": "/modules/network/main.tf",
-            "findings": [
-                {
-                    "resource": "module.network.aws_subnet.public",
-                    "check_ids": [
-                        "CKV_AWS_130"
-                    ]
-                },
-                {
-                    "resource": "module.network.aws_vpc.lottery",
-                    "check_ids": [
-                        "CKV2_AWS_11",
-                        "CKV2_AWS_12"
-                    ]
-                }
-            ]
-        },
-        {
             "file": "/modules/observability/main.tf",
             "findings": [
                 {
