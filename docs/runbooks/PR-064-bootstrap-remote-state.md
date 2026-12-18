@@ -97,3 +97,18 @@ mv terraform/bootstrap/terraform.tfstate* ~/backups/loteria-bootstrap-state-2026
 - **Rollback to local state:** `terraform state pull > /tmp/bootstrap.tfstate`, set
   `backend.tf` aside, `terraform init -migrate-state` (back to local), and revert this PR. The
   backup of §2 is the last resort.
+
+## 6. Outcome (2026-12-18, ~02:01 UTC)
+
+Run by Claude at the owner's request, from the main tree on `master` after #222 merged.
+
+| Predicted | Seen |
+|---|---|
+| §3: `init -migrate-state -force-copy` copies the local state | `Successfully configured the backend "s3"`. One error printed before it came from a `terraform state list` run before the init: with `backend.tf` present, Terraform will not read the local state until it is initialised. Nothing changed |
+| §4: the state is in the bucket | `bootstrap/terraform.tfstate`, 8,513 bytes, the original's size |
+| §4: the same 5 resources | yes, and their IDs match the backup one for one |
+| §4: `make bootstrap` reads `No changes` with the lock | **No changes**, `Apply complete! 0 added, 0 changed, 0 destroyed`, no prompt; `bootstrap/terraform.tfstate.tflock` has 2 versions and 2 delete markers (the migration and the apply) |
+| §4: no local leftovers | Terraform left `terraform.tfstate` empty (0 bytes) and `terraform.tfstate.backup` (identical to the backup); both moved to `~/backups/loteria-bootstrap-state-2026-12-18/` |
+
+`backend.hcl` was created from `terraform/uy/backend.hcl` (same bucket and region, no key) and
+is gitignored.
