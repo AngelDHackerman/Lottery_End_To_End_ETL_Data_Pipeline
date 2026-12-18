@@ -6,8 +6,8 @@ break silently:
 
 * ``metrics`` must **never raise** — telemetry that can fail the pipeline it observes is
   worse than no telemetry;
-* ``aws_secrets`` must strip S3 ARNs down to bucket names, because the secret payload stores
-  ARNs while every caller passes the result straight to boto3 as a ``Bucket=``.
+* ``aws_secrets`` returns only the scrape.do token (PR-062): a bucket name is not a secret,
+  and every component gets its bucket from ``PARTITIONED_BUCKET``.
 """
 
 from __future__ import annotations
@@ -29,12 +29,10 @@ BUCKET = "test-bucket"
 # ==========================================================================================
 # aws_secrets
 # ==========================================================================================
-# The simple-bucket ARN is deliberately still here. PR-041.2 stopped *reading* it, but the
-# live payload still contains it — Terraform does not own the secret's contents, so removing
-# the key is a manual owner edit filed in docs/runbooks/PR-041-retire-simple-bucket.md.
-# Until that edit happens, this is what get_secrets() is handed, and TestGetSecrets below
-# pins that the extra key is ignored rather than tripping anything.
-SECRET_PAYLOAD = {
+# PR-062: the payload the code should be handed once the owner removes the old bucket keys by
+# hand, and the payload prod carries until then. Both must give the same token.
+TOKEN_ONLY_PAYLOAD = {"scrape_do_token": "a-token"}
+LEGACY_PAYLOAD = {
     "s3_bucket_simple_data_storage_prod_arn": "arn:aws:s3:::lottery-data-simple-prod",
     "s3_bucket_partitioned_data_storage_prod_arn": "arn:aws:s3:::lottery-partitioned-storage-prod",
     "scrape_do_token": "a-token",
@@ -43,12 +41,12 @@ SECRET_PAYLOAD = {
 
 @pytest.fixture
 def secretsmanager(monkeypatch):
-    """A fake Secrets Manager holding the payload under a test-specific name."""
+    """A fake Secrets Manager holding a payload under a test-specific name."""
     with mock_aws():
         client = boto3.client("secretsmanager", region_name=REGION)
 
         def _create(payload=None, name="test-secret"):
-            client.create_secret(Name=name, SecretString=json.dumps(payload or SECRET_PAYLOAD))
+            client.create_secret(Name=name, SecretString=json.dumps(payload or TOKEN_ONLY_PAYLOAD))
             monkeypatch.setenv("LOTERIA_SECRET_NAME", name)
             monkeypatch.setenv("AWS_REGION", REGION)
             return name
@@ -56,69 +54,42 @@ def secretsmanager(monkeypatch):
         yield _create
 
 
-class TestBucketName:
-    """``_bucket_name`` replaced a ``.split(":::")[-1]`` slice. These pin what that fixed."""
-
-    def test_strips_a_plain_s3_arn(self):
-        assert aws_secrets._bucket_name("arn:aws:s3:::my-bucket") == "my-bucket"
-
-    def test_leaves_a_bare_bucket_name_alone(self):
-        """The secret payload is supposed to migrate to bare names (there is a FOLLOW-UP note
-        in the module), so both shapes have to keep working."""
-        assert aws_secrets._bucket_name("my-bucket") == "my-bucket"
-
-    @pytest.mark.parametrize("partition", ["aws-us-gov", "aws-cn"])
-    def test_handles_other_aws_partitions(self, partition):
-        assert aws_secrets._bucket_name(f"arn:{partition}:s3:::my-bucket") == "my-bucket"
-
-    def test_does_not_mangle_a_value_that_merely_contains_the_separator(self):
-        """The old `.split(":::")[-1]` returned "oops" for this. The regex is anchored, so a
-        non-ARN string comes back untouched instead of being silently truncated."""
-        assert aws_secrets._bucket_name("weird:::oops") == "weird:::oops"
-
-    def test_an_arn_with_a_key_is_not_treated_as_a_bucket(self):
-        """The pattern is anchored end-to-end, so an object ARN does not quietly yield a
-        bucket name that would then be used as one."""
-        value = "arn:aws:s3:::my-bucket/some/key"
-        assert aws_secrets._bucket_name(value) == value
-
-
-class TestGetSecrets:
-    def test_returns_bucket_names_not_arns(self, secretsmanager):
-        """Every caller passes these straight to boto3 as `Bucket=`, which rejects an ARN."""
+class TestGetScrapeDoToken:
+    def test_returns_the_token_verbatim(self, secretsmanager):
         secretsmanager()
-        result = aws_secrets.get_secrets()
+        assert aws_secrets.get_scrape_do_token() == "a-token"
 
-        assert result["partitioned"] == "lottery-partitioned-storage-prod"
+    def test_the_old_bucket_keys_are_ignored(self, secretsmanager):
+        """PR-062. Prod keeps both bucket keys until the owner removes them by hand, after
+        the deploy. The code must not wait for that edit, and must not need them either."""
+        secretsmanager(payload=LEGACY_PAYLOAD)
+        assert aws_secrets.get_scrape_do_token() == "a-token"
 
-    def test_the_retired_simple_bucket_is_not_returned(self, secretsmanager):
-        """PR-041.2. The key is still in the payload and must stay ignorable: a caller that
-        could still reach a bucket nothing may write to is the contradiction this PR
-        removes. Deleting the key from Secrets Manager is the owner's follow-up, and this
-        asserts the code does not wait for it."""
-        secretsmanager()
-        result = aws_secrets.get_secrets()
-
-        assert set(result) == {"partitioned", "scrape_do_token"}
-
-    def test_passes_the_scrape_token_through_verbatim(self, secretsmanager):
-        secretsmanager()
-        assert aws_secrets.get_secrets()["scrape_do_token"] == "a-token"
+    def test_no_bucket_is_read_from_the_secret(self):
+        """The bucket comes from PARTITIONED_BUCKET now. The old dict-returning helper and
+        its ARN-stripping shim are gone, so nothing can go back to reading one here."""
+        assert not hasattr(aws_secrets, "get_secrets")
+        assert not hasattr(aws_secrets, "_bucket_name")
 
     def test_reads_the_secret_name_from_the_environment(self, secretsmanager):
         """PR-017: cloning into another account should mean changing one env var, not code."""
         secretsmanager(name="some-other-secret")
-        assert aws_secrets.get_secrets()["partitioned"] == "lottery-partitioned-storage-prod"
+        assert aws_secrets.get_scrape_do_token() == "a-token"
 
     def test_a_missing_secret_raises_rather_than_returning_empty(self, secretsmanager, monkeypatch):
-        """This runs at module import in the extractor and the transformer. Returning a
-        partial dict would surface much later as a confusing KeyError or, worse, as a write
-        to a bucket named "None"."""
+        """This runs at the extractor's import. An empty token would surface much later, as a
+        401 from the proxy in the middle of a Thursday run."""
         secretsmanager()
         monkeypatch.setenv("LOTERIA_SECRET_NAME", "does-not-exist")
 
         with pytest.raises(ClientError):
-            aws_secrets.get_secrets()
+            aws_secrets.get_scrape_do_token()
+
+    def test_a_payload_without_the_token_raises(self, secretsmanager):
+        secretsmanager(payload={"something_else": "x"})
+
+        with pytest.raises(KeyError):
+            aws_secrets.get_scrape_do_token()
 
 
 # ==========================================================================================

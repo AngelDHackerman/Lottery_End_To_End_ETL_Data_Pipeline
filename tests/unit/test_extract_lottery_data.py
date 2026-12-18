@@ -7,9 +7,9 @@ takes, what it writes, and where it uploads it. Those are the parts a live canar
 check without polluting prod.
 
 It is a separate file rather than more classes in ``test_scraping.py`` for one mechanical
-reason: ``scraping.py`` calls ``get_secrets()`` at **import** time, so both files import it
-under a patch, and they need different fakes (this one needs bucket names that exist in
-moto). Two fixtures popping the same entry out of ``sys.modules`` in one file is a trap for
+reason: ``scraping.py`` reads its token and its bucket at **import** time, so both files
+import it under a patch, and they need different fakes (this one needs a bucket that exists
+in moto). Two fixtures popping the same entry out of ``sys.modules`` in one file is a trap for
 whoever adds the next test.
 
 The HTML here is minimal by design. It is not a copy of loteria.org.gt — pinning the real
@@ -120,17 +120,14 @@ def s3():
 def scraping(monkeypatch):
     """Import the module with its import-time Secrets Manager call neutralised.
 
-    Same shape as PR-030's transformer fixture: patch ``get_secrets`` on the source module,
-    evict any previously-imported copy (it would carry another test module's bucket names),
+    Patch ``get_scrape_do_token`` on the source module and set ``PARTITIONED_BUCKET`` (PR-062),
+    evict any previously-imported copy (it would carry another test module's bucket name),
     then import.
     """
     import loteria.common.aws_secrets as aws_secrets
 
-    monkeypatch.setattr(
-        aws_secrets,
-        "get_secrets",
-        lambda: {"partitioned": PARTITIONED, "scrape_do_token": TOKEN},
-    )
+    monkeypatch.setattr(aws_secrets, "get_scrape_do_token", lambda: TOKEN)
+    monkeypatch.setenv("PARTITIONED_BUCKET", PARTITIONED)
     sys.modules.pop("loteria.extractor.scraping", None)
     sys.modules.pop("loteria.extractor.lambda_handler", None)
 

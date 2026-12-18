@@ -14,11 +14,11 @@ import os
 import sys
 
 # Job arguments that must be visible to the code as environment variables. Glue delivers
-# arguments on the command line (``sys.argv``), NOT as env vars, but the code reads these
-# from the environment (get_secrets() reads LOTERIA_SECRET_NAME at import time; PR-017,
-# and configure_logging() reads CORRELATION_ID; PR-018). So this bridge must run BEFORE
-# the transformer is imported below.
-_ARGS_TO_BRIDGE = ("LOTERIA_SECRET_NAME", "CORRELATION_ID")
+# arguments on the command line (``sys.argv``), NOT as env vars, but configure_logging()
+# reads CORRELATION_ID from the environment (PR-018). So this bridge must run BEFORE the
+# transformer is imported below. PR-062 dropped LOTERIA_SECRET_NAME from it: the transformer
+# no longer reads Secrets Manager (it read the data bucket from there at import, PR-017).
+_ARGS_TO_BRIDGE = ("CORRELATION_ID",)
 
 
 def _bridge_args_to_env() -> None:

@@ -105,7 +105,6 @@ module "etl_glue" {
   glue_job_role_arn = module.iam.glue_job_role_arn
 
   partitioned_bucket_name = module.storage.partitioned_bucket_name
-  secret_name             = var.lottery_secret_name
 
   # PR-023: retention on the ACCOUNT-WIDE Python Shell log groups (Glue has no per-job
   # group for pythonshell — see the module note).

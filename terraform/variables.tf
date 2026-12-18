@@ -105,7 +105,7 @@ variable "dq_wheels_path" {
 
 # --- iam module (PR-009) ---
 variable "lottery_secret_name" {
-  description = "Name of the lottery secret in Secrets Manager. Its ARN scopes the lambda/glue secretsmanager grants."
+  description = "Name of the lottery secret in Secrets Manager (holds the scrape.do token). Its ARN scopes the extractor Lambda's secretsmanager grant."
   type        = string
   default     = "lottery_secret_prod_2"
 }

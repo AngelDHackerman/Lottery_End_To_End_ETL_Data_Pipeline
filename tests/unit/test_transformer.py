@@ -10,10 +10,9 @@ understanding because they are properties of how this code runs in Glue:
 1. ``from awsglue.utils import getResolvedOptions`` at module scope. ``awsglue`` ships only
    inside the Glue runtime, so a plain import fails anywhere else. Stubbed in
    ``tests/conftest.py``.
-2. ``buckets = get_secrets()`` at module scope — a Secrets Manager call that fires on
-   **import**, not on use. (Same fact that forced ``scripts/glue_zip_main.py`` to bridge
-   ``--LOTERIA_SECRET_NAME`` into the environment before importing the transformer.) Patched
-   below before the first import.
+2. Until PR-062, ``buckets = get_secrets()`` at module scope: a Secrets Manager call that
+   fired on **import**, for a bucket name that the ``--PARTITIONED_BUCKET`` job argument
+   already carried. It is gone, so the import makes no AWS call and needs no patch.
 
 ``mock_aws``, not ``mock_s3``: the latter is the moto v4 API and was removed in moto 5.
 """
@@ -154,28 +153,15 @@ def assert_parquet_types(schema, expected: dict[str, str]) -> None:
 # Fixtures
 # ==========================================================================================
 @pytest.fixture
-def transformer(monkeypatch):
-    """Import the transformer with its import-time AWS call neutralised.
+def transformer():
+    """Import the transformer fresh.
 
-    ``get_secrets`` is patched on ``loteria.common.aws_secrets`` *before* the transformer is
-    imported, and the module is evicted from ``sys.modules`` first so a previous test's copy
-    (carrying real module-level bucket names) cannot be reused.
+    The module is evicted from ``sys.modules`` first so a previous test's copy cannot be
+    reused. No AWS patch is needed since PR-062: the import no longer reads Secrets Manager.
     """
-    import loteria.common.aws_secrets as aws_secrets
-
-    monkeypatch.setattr(
-        aws_secrets,
-        "get_secrets",
-        lambda: {"partitioned": PARTITIONED},
-    )
     sys.modules.pop("loteria.transformer.transformer", None)
 
     mod = importlib.import_module("loteria.transformer.transformer")
-
-    # Only main() reads this global, as its fallback. Pinned so the entry-point tests have a
-    # known value. transform() no longer touches it (PR-048), and TestOneBucketBothWays
-    # proves that by pointing it somewhere else.
-    monkeypatch.setattr(mod, "partitioned_bucket", PARTITIONED)
 
     yield mod
 
@@ -250,15 +236,12 @@ class TestSilverOutput:
 class TestOneBucketBothWays:
     """PR-048 — transform() used to read from `bucket_name` and write to the module global.
 
-    Production only agreed because main() passed the same bucket to both. These point the
-    global at the OTHER bucket on purpose: before the fix, every test here wrote Silver
-    there.
+    Production only agreed because main() passed the same bucket to both. PR-062 removed the
+    global altogether; these keep pinning that Silver lands in the bucket passed in and
+    nowhere else.
     """
 
-    def test_silver_lands_in_the_bucket_passed_in_not_the_global(
-        self, s3, transformer, monkeypatch
-    ):
-        monkeypatch.setattr(transformer, "partitioned_bucket", OTHER_BUCKET)
+    def test_silver_lands_in_the_bucket_passed_in(self, s3, transformer):
         put_raw(s3, sorteo=3046, year=2024)
 
         run(transformer)
@@ -797,24 +780,17 @@ class TestGlueEntryPoint:
         the one thing the module docstring forbids."""
         assert glue_main(self.ARGS)["silver_prefix"] == transformer_module_silver_prefix()
 
-    def test_the_bucket_argument_wins_over_the_import_time_secret(self, glue_main, transformer):
-        """The secret said PARTITIONED; the job argument says otherwise, and the argument
-        is what reaches transform()."""
-        assert glue_main(self.ARGS)["bucket_name"] == "arg-partitioned-bucket"
-        assert transformer.partitioned_bucket == PARTITIONED
+    def test_there_is_no_bucket_but_the_argument(self, transformer):
+        """PR-062: no module-level bucket and no Secrets Manager import. The job argument is
+        the only source, which is what lets the job's role drop its secretsmanager grant."""
+        assert not hasattr(transformer, "partitioned_bucket")
+        assert not hasattr(transformer, "get_secrets")
 
-    def test_main_no_longer_mutates_the_global(self, glue_main, transformer):
-        """PR-048: main() used to overwrite the global, and that write was the only thing
-        keeping transform()'s upload in the bucket it read from. Now the bucket travels as
-        an argument and the global stays what the secret said."""
-        glue_main(self.ARGS)
-
-        assert transformer.partitioned_bucket == PARTITIONED
-
-    def test_an_empty_bucket_argument_falls_back_to_the_secret(self, glue_main):
-        """An empty value falls back to the secret rather than pointing the job at a bucket
-        named ""."""
-        assert glue_main({**self.ARGS, "PARTITIONED_BUCKET": ""})["bucket_name"] == PARTITIONED
+    def test_an_empty_bucket_argument_is_an_error(self, glue_main):
+        """It used to fall back to the secret. Now there is nothing to fall back to, and a job
+        pointed at a bucket named "" must stop before it lists anything."""
+        with pytest.raises(ValueError, match="PARTITIONED_BUCKET"):
+            glue_main({**self.ARGS, "PARTITIONED_BUCKET": ""})
 
     def test_it_asks_glue_for_exactly_the_two_documented_arguments(self, transformer, monkeypatch):
         """These names are the contract with terraform/modules/etl-glue's

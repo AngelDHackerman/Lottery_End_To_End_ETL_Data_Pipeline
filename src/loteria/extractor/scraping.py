@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-from loteria.common.aws_secrets import get_secrets
+from loteria.common.aws_secrets import get_scrape_do_token
 from loteria.common.metrics import record_scraper_no_response, record_scraper_status
 from loteria.common.s3_utils import check_if_sorteo_exists, upload_to_s3
 
@@ -18,9 +18,16 @@ from loteria.common.s3_utils import check_if_sorteo_exists, upload_to_s3
 # configure_logging() from the entry point (lambda_handler). This module just logs to a
 # named logger and lets records propagate.
 logger = logging.getLogger(__name__)
-buckets = get_secrets()
-partitioned_bucket = buckets["partitioned"]
-SCRAPE_DO_TOKEN = buckets["scrape_do_token"]
+# PR-062: the bucket comes from the Lambda's environment (terraform/modules/etl-lambda sets
+# PARTITIONED_BUCKET), not from Secrets Manager: a bucket name is not a secret. Unset or
+# empty fails the import, so the Lambda errors at init instead of writing to a bucket named "".
+partitioned_bucket = os.environ.get("PARTITIONED_BUCKET", "")
+if not partitioned_bucket:
+    raise RuntimeError(
+        "PARTITIONED_BUCKET is not set. Terraform sets it on the extractor Lambda "
+        "(terraform/modules/etl-lambda); set it by hand to run the extractor elsewhere."
+    )
+SCRAPE_DO_TOKEN = get_scrape_do_token()
 # PR-051: HTTPS, because the token is a query parameter. This was http:// from the first
 # commit, which sent the token in cleartext on every request. The canary re-declares this
 # URL, and test_the_token_travels_encrypted guards both copies.

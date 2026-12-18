@@ -12,7 +12,7 @@ variable "aws_region" {
 
 # --- Secret (narrowed secretsmanager grant) ---
 variable "secret_name" {
-  description = "Name of the lottery secret in Secrets Manager. Its ARN is resolved via a data source and used to scope the lambda/glue secretsmanager grants."
+  description = "Name of the lottery secret in Secrets Manager. Its ARN is resolved via a data source and used to scope the extractor Lambda's secretsmanager grant."
   type        = string
 }
 

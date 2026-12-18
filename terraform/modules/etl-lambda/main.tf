@@ -8,9 +8,10 @@
 # no-op): the PARTITIONED_BUCKET value switches from a bucket ARN to a bucket NAME, and
 # LOTERIA_SECRET_NAME is added. (SIMPLE_BUCKET was carried the same way until PR-041.2
 # removed it along with the write it fed.) As of PR-017 the extractor code consumes
-# LOTERIA_SECRET_NAME (via loteria.common.aws_secrets.get_secrets()) to locate the
-# Secrets Manager secret; the region comes from AWS_REGION, which the Lambda runtime
-# sets automatically.
+# LOTERIA_SECRET_NAME (via loteria.common.aws_secrets) to locate the Secrets Manager
+# secret; the region comes from AWS_REGION, which the Lambda runtime sets automatically.
+# As of PR-062 the code reads its bucket from PARTITIONED_BUCKET and only the scrape.do
+# token from the secret.
 
 # PR-019 splits the single fat artifact in two: `loteria/` ships in the function zip and
 # its third-party deps (requests, beautifulsoup4) ship in a layer. Build both with
@@ -108,8 +109,10 @@ resource "aws_lambda_function" "extractor_lambda" {
   environment {
     variables = {
       # PR-010: bucket NAMES (not ARNs) + the secret name (LOTERIA_SECRET_NAME, which
-      # the code reads as of PR-017). REGION is retained for reference; get_secrets()
-      # reads the region from AWS_REGION, which the Lambda runtime sets automatically.
+      # the code reads as of PR-017). PR-062: PARTITIONED_BUCKET is now what the extractor
+      # writes to (it used to read the bucket from the secret and ignore this), and the
+      # secret holds only the token. REGION is retained for reference; aws_secrets reads
+      # the region from AWS_REGION, which the Lambda runtime sets automatically.
       PARTITIONED_BUCKET  = var.partitioned_bucket_name
       REGION              = var.region
       LOTERIA_SECRET_NAME = var.secret_name

@@ -37,10 +37,19 @@ not as env vars, so the zipapp entry point (`scripts/glue_zip_main.py`) copies i
 the secret name changed in one place (root `var.lottery_secret_name`). Rebuild + reupload
 the zip after this change.
 
+## PR-062: no secret at all
+
+The transformer only read the data bucket from the secret, as a fallback for
+`--PARTITIONED_BUCKET`, and that fallback was the only reason its role could read a secret
+that also holds the scrape.do token. PR-062 removed the fallback, the `--LOTERIA_SECRET_NAME`
+argument, this module's `secret_name` input and the role's `secretsmanager` grant.
+`--PARTITIONED_BUCKET` is now the only source of the bucket. See
+[`docs/runbooks/PR-062-bucket-out-of-secret.md`](../../../docs/runbooks/PR-062-bucket-out-of-secret.md).
+
 ## Inputs / outputs
 
 - Inputs: `code_bucket`, `script_key` (default `lottery_transformer.zip`),
-  `partitioned_bucket_name`, `glue_job_role_arn`, `secret_name`,
+  `partitioned_bucket_name`, `glue_job_role_arn`,
   `glue_version` (inert — see below), `python_version` (default `"3.9"`), `environment`.
 - Outputs: `glue_job_name`, `glue_job_arn`.
 

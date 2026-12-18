@@ -4344,6 +4344,28 @@ lifecycle rule for the `.tflock` versions.
 > - After the merge: one `terraform init -reconfigure` in `terraform/` (`make tf-init` does
 >   not pass it; `make uy-tf-init` already does).
 
+## PR-062 — The data bucket leaves the secret
+**Filed 2026-12-18, from the design review (Parada 9).**
+
+**The gap.** The secret held the scrape.do token plus two bucket ARNs. A bucket name is not a
+secret, and Terraform already passed it to every component as `PARTITIONED_BUCKET`, but the
+extractor ignored that env var and read the bucket from the secret, and the transformer used
+the secret as a fallback. That fallback was the only reason the transformer's Glue role could
+read the secret, and with it the token.
+
+> **PR-062 (2026-12-18).** Built and planned; not applied. Runbook:
+> [`docs/runbooks/PR-062-bucket-out-of-secret.md`](docs/runbooks/PR-062-bucket-out-of-secret.md).
+>
+> - `get_secrets()` becomes `get_scrape_do_token()`. The extractor reads `PARTITIONED_BUCKET`
+>   and fails at import if it is unset or empty; the transformer has no fallback, and an empty
+>   `--PARTITIONED_BUCKET` is an error.
+> - The transformer job loses `--LOTERIA_SECRET_NAME` and its role loses
+>   `secretsmanager:GetSecretValue`. The extractor keeps both: it still reads the token.
+> - Plan on the branch: **0/5/0** (the job, the policy, the extractor and its zip, plus the
+>   known `gold_purge` phantom). `make test`: 1,522 passed, coverage 99.79 %.
+> - After a green Thursday, the owner removes the two bucket keys from the secret by hand
+>   (runbook §5), which also closes PR-041's follow-up for the simple bucket's key.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4455,3 +4477,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | **merged** (2026-12-13): no AWS change; no Terraform CLI or provider upgrade until HashiCorp says the signing keys are rotated | [PR #211](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/211) |
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
 | 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-17): .1 built, both plans `No changes` on the branch | [PR-061.1 runbook](docs/runbooks/PR-061.1-use-lockfile.md) |
+| 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | in-progress (2026-12-18): built, plan `0/5/0` on the branch; apply pending | [PR-062 runbook](docs/runbooks/PR-062-bucket-out-of-secret.md) |
