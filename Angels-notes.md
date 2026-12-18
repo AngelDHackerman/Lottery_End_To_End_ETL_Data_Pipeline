@@ -1309,7 +1309,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 10 (b) | ~~State de bootstrap al bucket~~ | **Hecho el 2026-12-18** (PR-064, #222). Lo hicimos antes de (a): el backend de bootstrap usa solo el candado de S3, así que el orden no importaba |
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
-| Parada 13 | Comparar la estimación de costos con Cost Explorer | No empezado. Es solo lectura y se puede hacer cualquier día |
+| Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
 | Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
 | Uruguay | Pozos del 12-06 y el 12-09 | Esperar hasta el 12-19 y el 12-22; si no llegan, quedan inferidos |
@@ -1327,7 +1327,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 2. ~~**Sacar el bucket del secreto (Parada 9).**~~ Hecho el 2026-12-18 (PR-062).
 3. ~~**Quitar el registro de Lake Formation del bucket de resultados de Athena.**~~ Hecho el 2026-12-18 (PR-063).
 4. ~~**State de bootstrap al bucket (Parada 10b)**~~ Hecho el 2026-12-18 (PR-064), antes de (1).
-5. **Cost Explorer**, cuando quiera: es solo lectura.
+5. ~~**Cost Explorer**, cuando quiera: es solo lectura.~~ Hecho el 2026-12-18.
 
 ## Viernes 2026-12-18 (madrugada) — `use_lockfile` paso 1 y el bucket fuera del secreto
 
@@ -1416,3 +1416,70 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
 - [ ] **Cerca del 2026-12-24:** PR-061.2 (quitar `dynamodb_table`; también de mi `backend.hcl` local) y PR-061.3 (borrar la tabla desde bootstrap, ya con el state remoto, y la regla de lifecycle para los `.tflock`).
 - [ ] **Cuando quiera:** Cost Explorer y decidir qué hacer con `legacy/terraform.tfstate`.
+
+## Viernes 2026-12-18 (tarde) — el state `legacy/` borrado (PR-065) y Cost Explorer
+
+### La corrida de Uruguay ya probó los cambios de la madrugada
+
+La nota de arriba decía "esta noche (2026-12-18)", pero la corrida del 12-17 a las 23:30 de Montevideo arrancó a las 02:30 UTC del 12-18: después de PR-062, PR-063 y PR-064. Pasó por Fetch, Silver, ValidateSilver y BuildGold, y terminó SUCCEEDED. El oro se construyó con `lottery-uy-wg` sin el registro de Lake Formation.
+
+### PR-065: el state `legacy/` sale del bucket del state
+
+- **Qué era:** el state que PR-004 reconstruyó por import para `terraform-lottery/Prod`. PR-005 a PR-015 lo fueron vaciando, y nadie lo escribía desde el 2026-07-13.
+- **Lo que tenía adentro (leí las 67 versiones):**
+  - La última versión, **0 recursos gestionados**: solo 5 data sources. El máximo fue 65.
+  - **Ningún secreto** en ninguna versión.
+  - Ningún backend apuntaba a esa key.
+- **Respaldo primero:** las 67 versiones en `~/backups/loteria-legacy-state-2026-12-18/`, con tamaño y MD5 comprobados contra S3 y un `MANIFEST.tsv`.
+- **El paso (lo hizo Claude cuando se lo pedí, #224 y #225):**
+  - Un solo `delete-objects`, armado con el listado del propio respaldo. Justo antes se comprobó que el listado vivo era idéntico.
+  - Resultado: 67 borradas, sin errores. `legacy/` quedó vacío, y `bootstrap/`, `main/` y `uy/` sin cambios.
+- **Por qué no `aws s3 rm`:** el runbook de PR-015 lo dejaba como "opcional" con `aws s3 rm`. En un bucket con versionado, eso solo agrega un delete marker y las 67 versiones quedan. Para borrar de verdad hay que borrar cada versión por su ID.
+- **Pendiente mío:** mi `terraform/backend.hcl` local todavía nombra `legacy/` en un comentario. Borrarlo cuando haga PR-061.2.
+
+### Cost Explorer frente a la estimación de la Parada 13
+
+Uso diciembre porque es el primer mes con solo este proyecto en la cuenta: antes estaban cripto, IoT y SageMaker. Diciembre todavía figura como "estimado" hasta que cierre el mes.
+
+| Pieza | README | Real (ritmo de diciembre) |
+|---|---|---|
+| Alarmas de CloudWatch | $1,40 (14) | **~$0,30**: son 13 y las primeras 10 son gratis siempre |
+| Job nocturno de GX de Uruguay | $0,60 | $0,54 (18 corridas, 147 DPU-segundos de promedio) |
+| Secrets Manager | $0,40 | $0,40 |
+| Crawlers y jobs de Santa Lucía | $0,70 | ~$0,26 a $0,30 (unos $0,06 por jueves) |
+| S3 | centavos | **~$0,36**, casi todo requests de escritura y listado |
+| DynamoDB, ECR, Athena | centavos | ~$0,08 |
+| Snapshots de RDS (no estaban en la estimación) | — | ~$0,12 |
+| **Total** | **~$3,10** | **~$2,10 al mes** |
+
+- **Base diaria:** unos $0,05 (GX de Uruguay $0,018, secreto $0,013, S3 $0,012, RDS $0,004), más unos $0,06 cada jueves.
+- **Por qué sobraba la estimación:** no contaba la capa gratis de las alarmas. Cost Explorer muestra CloudWatch en $0 a mitad de mes porque las 10 alarmas gratis se consumen primero.
+
+### ¿De dónde salen los requests de S3?
+
+- Son unos 2.400 requests de escritura y listado al día, todos los días, y algo más los jueves.
+- **Lo descartado:** no hay logs de acceso ni métricas de requests en ningún bucket, y nada más de la cuenta escribe en S3.
+- **La explicación más probable:** las tablas de plata de Uruguay usan *partition projection* con años de 2006 a 2040, o sea 3 juegos × 35 años = 105 prefijos por tabla.
+  - Athena hace un LIST por cada prefijo proyectado, aunque esté vacío (2027 a 2040 lo están).
+  - Las 6 consultas del oro leen 8 tablas entre todas, así que son unos 740 LIST por noche solo para empezar.
+  - A eso se suma lo que escriben los CTAS y lo que lista el job de GX.
+- **No está medido:** medirlo costaría casi lo mismo que el gasto (métricas de requests o eventos de datos de CloudTrail por un día). Achicar el rango a 2027 ahorraría unos $0,10 al mes, a cambio de subirlo cada año. Propuesta de Claude: dejarlo así (falta que lo decida).
+
+### Hallazgo: dos snapshots viejos de RDS
+
+- `lottery-db-dev-snapshot` y `lottery-db-prod-snapshot`, del 2025-06-09. Son MySQL 8.0 de 20 GB cada uno, sin cifrar, no compartidos, y quedan fuera de Terraform.
+- Ya no queda ninguna instancia de RDS: el código se borró en `af028e77` (2025-06-10).
+- Tablas, según el historial de git: `Header`, `Body`, `Premios`, `calendar_sorteos` y `letter_combinations` (la carga de diciembre de 2024).
+- **Decidido:** respaldarlos y borrarlos con un runbook. Antes hay que ver qué tienen y compararlo con plata: si tienen sorteos que plata no tiene, esos datos no se pueden recuperar de otro lado, porque el sitio borra los sorteos a los ~6 meses.
+
+### Respuesta corta para la charla
+
+"¿Cuánto cuesta? Unos $2 al mes en AWS para los dos países, medido en Cost Explorer en diciembre. Mi estimación decía $3 porque no conté que las primeras 10 alarmas son gratis. Casi todo es costo fijo: el secreto, las alarmas y el job nocturno de calidad. El oro de Uruguay, que se reconstruye entero cada noche, cuesta menos en Athena que en los LIST de S3 que hace para leer las particiones."
+
+### Lo que sigue
+
+- [ ] **Snapshots de RDS:** ver qué tienen, compararlos con plata, respaldarlos y borrarlos con un runbook.
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** los pozos del 12-06 y el 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
+- [ ] **Cerca del 2026-12-24:** PR-061.2 (también mi `backend.hcl` local) y PR-061.3.
+- [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
