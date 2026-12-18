@@ -144,3 +144,46 @@ This also closes the follow-up PR-041 filed for the simple bucket's key
   (`upload-glue` did not run). Run `make upload-glue`.
 - **Rollback before §5:** revert this PR and `make deploy`. The secret still has the bucket key,
   so the old code works. After §5, restore `AWSPREVIOUS` first.
+
+## 7. Outcome (2026-12-18)
+
+**§2.** Both values read `lottery-partitioned-storage-prod`, on the branch and again right
+before the apply.
+
+**§3, deploy.** #218 merged with CI green. `make deploy` asks for `yes` interactively, so it ran
+as its two halves: `make tf-plan` from `master` (**0/5/0**, the same five resources and the same
+extractor code hash as on the branch), then `terraform apply tfplan` (**0/4/0**: the
+`gold_purge` phantom read back the same hash) and `make upload-glue` (the S3 `lottery_transformer.zip`
+matches the local md5).
+
+**§4.**
+
+| Predicted | Seen |
+|---|---|
+| no `--LOTERIA_SECRET_NAME` on the job | `None` |
+| the transformer's role cannot read the secret | `implicitDeny` (and `allowed` for the extractor's role) |
+| the extractor Lambda is Active | `Active`, `Successful` |
+| `make tf-plan` | `No changes` |
+
+**The real test, a day early.** Instead of waiting for Thursday, a manual execution of
+`lottery-etl-pipeline-prod` with `{}` (`verify-062-1797555381`, 00:56–01:01 UTC): SUCCEEDED.
+
+- The extractor started on a fresh container (`INIT_START`), so on the new code. It read the
+  token (two proxy requests, HTTP 200, about 20 credits) and the bucket from
+  `PARTITIONED_BUCKET`: it found Ordinario 3146 already under `silver/sorteos/` and returned
+  `file: null`. No log line mentions the token.
+- The transformer logged `"partitioned_bucket": "lottery-partitioned-storage-prod"` from its
+  argument and scanned 129 raw files against 129 sorteos. The old zip would have failed at
+  import with `AccessDenied` on the secret.
+- DQ PASS; gold rebuilt as generation `20261218T010039Z` with the rows of 2026-12-17.
+
+**§5, the secret.** Run on 2026-12-18 by Claude at the owner's request, after the manual run
+instead of a Thursday. The payload held **2 keys, not 3**: the simple bucket's key was already
+gone (most likely dropped during the token rotation of 2026-11-26). The new JSON was checked
+before writing (only `scrape_do_token`, same 43-character token); after writing, the live
+payload has only that key and the same token, the description reads "Loteria pipeline:
+scrape.do token (read by loteria.common.aws_secrets)", the previous version is `AWSPREVIOUS`,
+and `get_scrape_do_token()` reads it. The temporary files were deleted.
+
+Still to see: the first raw write on the new path, the next Thursday with a new draw. It uses
+the same `partitioned_bucket` the manual run already read from.

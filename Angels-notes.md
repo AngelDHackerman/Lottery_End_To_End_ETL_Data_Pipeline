@@ -760,7 +760,7 @@ flowchart TB
 
 ### ¿Por qué hay secretos guardados en AWS?
 
-**Respuesta corta:** "Secrets Manager guarda el token de scrape.do (y hoy también el bucket de datos, ver pendientes). En el código acabaría en un repo público; en variables de entorno de la Lambda se vería en la consola. En Secrets Manager se rota sin volver a desplegar, y así lo roté el 2026-11-26. La política IAM está acotada a ese único secreto. El fetch de Uruguay no tiene acceso a ningún secreto."
+**Respuesta corta:** "Secrets Manager guarda el token de scrape.do, y nada más desde PR-062 (antes guardaba también el bucket de datos). En el código acabaría en un repo público; en variables de entorno de la Lambda se vería en la consola. En Secrets Manager se rota sin volver a desplegar, y así lo roté el 2026-11-26. La política IAM está acotada a ese único secreto. El fetch de Uruguay no tiene acceso a ningún secreto."
 
 ### ¿Qué es Checkov?
 
@@ -792,7 +792,7 @@ flowchart TB
 ### Pendientes de la parada
 
 - ~~**Retirar el módulo `network`.**~~ **Hecho el 2026-12-17 (PR-060, #215).** No tiene consumidores desde PR-052 (se fue SageMaker) y cuesta $0, pero es infraestructura que nadie usa y que hay que explicar. PR chico: quitar `module "network"`, sus variables (`enable_internet`, zonas) y el módulo; el plan debería mostrar solo destroys de la VPC, subredes, tablas de rutas, asociaciones y el endpoint de S3. Marcar `vpc-separation.md` como histórico o borrarlo.
-- **Sacar el bucket de datos de Secrets Manager.** Un nombre de bucket no es un secreto, y Terraform ya lo pasa como `PARTITIONED_BUCKET` (variable de entorno de la Lambda, argumento de los jobs de Glue). El extractor lo ignora y lee el secreto; el transformer lo usa como respaldo. Al pasarlos a la variable, el rol de Glue del transformer pierde `secretsmanager:GetSecretValue`: hoy puede leer el token de scrape.do sin necesitarlo, porque el secreto es un solo JSON. Orden: (1) PR de código + Terraform, (2) desplegar y ver una corrida verde del jueves, (3) yo borro a mano del JSON la clave del bucket y la del bucket simple ya retirado. Si borro la clave antes de desplegar, el extractor actual se cae.
+- ~~**Sacar el bucket de datos de Secrets Manager.**~~ **Hecho el 2026-12-18 (PR-062, #218).** Un nombre de bucket no es un secreto, y Terraform ya lo pasa como `PARTITIONED_BUCKET` (variable de entorno de la Lambda, argumento de los jobs de Glue). El extractor lo ignora y lee el secreto; el transformer lo usa como respaldo. Al pasarlos a la variable, el rol de Glue del transformer pierde `secretsmanager:GetSecretValue`: hoy puede leer el token de scrape.do sin necesitarlo, porque el secreto es un solo JSON. Orden: (1) PR de código + Terraform, (2) desplegar y ver una corrida verde del jueves, (3) yo borro a mano del JSON la clave del bucket y la del bucket simple ya retirado. Si borro la clave antes de desplegar, el extractor actual se cae.
 
 ## Parada 10 — Terraform (2026-12-02)
 
@@ -1113,7 +1113,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
 **Pendientes de las paradas que siguen abiertos** (ninguno empezado):
 
 - ~~Retirar `module.network` (Parada 9)~~ **Hecho 2026-12-17** (PR-060, #215).
-- Sacar el bucket de datos del secreto (Parada 9): el extractor y el transformer leerían `PARTITIONED_BUCKET`, y el rol de Glue perdería el acceso al secreto. Después de un jueves verde, yo edito el secreto a mano.
+- ~~Sacar el bucket de datos del secreto (Parada 9)~~ **Hecho 2026-12-18** (PR-062, #218).
 - Candado del state en el bucket (`use_lockfile`) y el state de bootstrap al bucket (Parada 10), con calma y sin deploys pendientes.
 - ~~Medir partition projection para silver de SL (Parada 6)~~ **Hecho 2026-12-09: no conviene** (1,5 % de particiones llenas; ver Parada 3). Queda la idea de que el transformer registre sus particiones.
 - ~~Retirar `processed/` (Parada 6)~~ **Hecho 2026-12-17** (#207, PR-058), con la limpieza de los registros cripto de Lake Formation. Ver la sección del 2026-12-17 al final.
@@ -1260,7 +1260,7 @@ Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada pas
 
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
-- Pendientes de las paradas que siguen abiertos: ~~retirar `module.network`~~ (hecho, PR-060), sacar el bucket de datos del secreto, `use_lockfile` y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML. La lista completa está en la revisión de pendientes de abajo.
+- Pendientes de las paradas que siguen abiertos: ~~retirar `module.network`~~ (hecho, PR-060), ~~sacar el bucket de datos del secreto~~ (hecho, PR-062), `use_lockfile` (en curso, PR-061) y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML. La lista completa está en la revisión de pendientes de abajo.
 
 ## Jueves 2026-12-17 (noche) — `module.network` retirado (PR-060)
 
@@ -1302,13 +1302,13 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 
 | Dónde | Pendiente | Estado y lo que haría falta |
 |---|---|---|
-| Parada 9 | Sacar el bucket de datos del secreto | No empezado. PR de código + Terraform, un jueves verde y después yo borro a mano las 2 claves del JSON. El rol de Glue del transformer pierde de paso el acceso al token |
-| Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | No empezado. Es un cambio de configuración: no hace falta subir la CLI (ya es 1.15.7), así que el congelamiento de HashiCorp no lo frena. Hoy el warning de `dynamodb_table` sale en cada plan |
+| Parada 9 | ~~Sacar el bucket de datos del secreto~~ | **Hecho el 2026-12-18** (PR-062, #218). Ver la sección del 2026-12-18 al final |
+| Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | **En curso.** PR-061.1 (#217) mergeado el 2026-12-18: los dos stacks toman los dos candados. Faltan .2 (quitar `dynamodb_table`, cerca del 12-24) y .3 (borrar la tabla desde bootstrap) |
 | Parada 10 (b) | State de bootstrap al bucket | No empezado. Va después de (a) |
 | Parada 3 (rareza) | El bucket de resultados de Athena está registrado en Lake Formation | **Revisado hoy (solo lectura):** lo registraron a mano el 2026-06-08, antes del refactor, con el rol `glue-crawler-role` y sin modo híbrido. No tiene grants, no está en Terraform y ninguna tabla de ningún catálogo apunta ahí. No hace nada, pero hay que explicarlo. Arreglo: quitar el registro, con un runbook chico como el de PR-058 |
 | Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
 | Parada 13 | Comparar la estimación de costos con Cost Explorer | No empezado. Es solo lectura y se puede hacer cualquier día |
-| Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. Conviene después de sacar el bucket del secreto |
+| Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
 | Uruguay | Pozos del 12-06 y el 12-09 | Esperar hasta el 12-19 y el 12-22; si no llegan, quedan inferidos |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
@@ -1321,8 +1321,47 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 
 ### Orden propuesto para lo abierto
 
-1. **`use_lockfile` (Parada 10a), en dos applies.** Es lo único que deja un warning en cada plan, y no toca datos ni corridas.
-2. **Sacar el bucket del secreto (Parada 9).** Necesita un jueves verde en el medio.
+1. **`use_lockfile` (Parada 10a).** En curso: .1 hecho el 2026-12-18; .2 y .3 después de una semana con los dos candados.
+2. ~~**Sacar el bucket del secreto (Parada 9).**~~ Hecho el 2026-12-18 (PR-062).
 3. **Quitar el registro de Lake Formation del bucket de resultados de Athena.** Runbook chico, sin Terraform.
 4. **State de bootstrap al bucket (Parada 10b)**, después de (1).
 5. **Cost Explorer**, cuando quiera: es solo lectura.
+
+## Viernes 2026-12-18 (madrugada) — `use_lockfile` paso 1 y el bucket fuera del secreto
+
+### PR-061.1: el candado del state también en S3
+
+- **Qué es:** el state de Terraform se bloquea mientras alguien hace un plan o un apply, para que dos personas no lo pisen. Hasta ahora el candado era una fila en la tabla de DynamoDB `loteria-tf-locks`. Desde Terraform 1.11 puede ser un archivo `<key>.tflock` en el mismo bucket del state, y `dynamodb_table` quedó obsoleto (por eso el warning en cada plan).
+- **Por qué en tres pasos:** en el paso 1 los dos stacks toman **los dos candados**. Así, una rama vieja que todavía use solo DynamoDB no puede colarse durante el cambio. El paso 2 quita `dynamodb_table` y el 3 borra la tabla desde bootstrap.
+- **Hecho (#217, 2026-12-18):** `use_lockfile = true` junto a `dynamodb_table` en los dos `backend.tf` y `required_version >= 1.11`. Claude mergeó el PR y corrió el `init -reconfigure` del stack principal (`make tf-init` no lo pasa; `make uy-tf-init` sí, siempre). El plan de después dio `No changes`, y en el bucket apareció el `.tflock` con una versión y un delete marker: el candado se tomó y se soltó.
+- **Lo que sigue:** el paso 2 después de una semana de planes con los dos candados (cerca del 12-24). Mi `backend.hcl` local también tiene `dynamodb_table` en la línea 14: hay que borrarlo ahí en ese paso.
+- **Hallazgo:** en el bucket del state sigue `legacy/terraform.tfstate`, con 67 versiones. Es del stack viejo (`terraform-lottery/Prod`) que se borró en PR-015. No lo toqué.
+
+### PR-062: el bucket de datos sale del secreto
+
+- **El problema:** el secreto tenía el token de scrape.do y el ARN del bucket de datos. Un nombre de bucket no es un secreto, y Terraform ya se lo pasaba a todos como `PARTITIONED_BUCKET`, pero el extractor ignoraba esa variable y el transformer usaba el secreto como respaldo. Ese respaldo era la única razón por la que el rol de Glue del transformer podía leer el secreto, y con él el token.
+- **El PR (#218):**
+  - `get_secrets()` pasó a ser `get_scrape_do_token()`, que solo lee el token.
+  - El extractor toma el bucket de `PARTITIONED_BUCKET` y falla al iniciar si falta.
+  - El transformer ya no importa nada de Secrets Manager; `--PARTITIONED_BUCKET` vacío es un error.
+  - El job perdió `--LOTERIA_SECRET_NAME` y su rol perdió `secretsmanager:GetSecretValue`.
+  - 1.522 tests, cobertura 99,79 %.
+- **Deploy (lo hizo Claude cuando se lo pedí):** plan guardado **0/5/0**, apply **0/4/0** (otra vez el fantasma de `gold_purge`) y `make upload-glue`. Después: el simulador de IAM dice `implicitDeny` para el rol del transformer sobre el secreto y `allowed` para el del extractor, y el plan dio `No changes`.
+- **Corrida manual en vez de esperar al jueves** (`verify-062`, unos 5 minutos, ~20 créditos de scrape.do): SUCCEEDED.
+  - El extractor, en un contenedor nuevo, leyó el token (el proxy respondió 200) y el bucket de la variable de entorno: encontró que el Ordinario 3146 ya estaba en plata y no bajó nada. Ninguna línea de log menciona el token.
+  - El transformer tomó el bucket de su argumento y revisó 129 archivos contra 129 sorteos.
+  - Calidad y oro en verde, con las mismas filas.
+- **El secreto, recortado (lo hizo Claude en mi nombre):**
+  - El secreto tenía 2 claves, no 3: la del bucket simple ya no estaba, seguramente desde la rotación del token del 2026-11-26.
+  - Se quitó la del bucket de datos. Ahora tiene solo `scrape_do_token`, con el mismo token, y la descripción nueva ("Loteria pipeline: scrape.do token").
+  - La versión anterior quedó como `AWSPREVIOUS`, por si hay que volver atrás.
+  - Con esto se cierra también el pendiente que había dejado PR-041 para la clave del bucket simple.
+- **Lección:** una corrida manual prueba un cambio un día antes que el jueves y sin esperar un sorteo nuevo. El extractor no necesita bajar nada para leer el bucket: revisa si el sorteo ya está en plata, y esa lectura usa la misma variable que la escritura.
+- **Respuesta corta para la charla:** "¿Qué guardas en Secrets Manager? Solo el token del proxy. Los nombres de buckets van en variables de entorno, que pone Terraform. Así, solo el componente que necesita el token puede leerlo: el rol del transformer ya no tiene acceso, y lo comprobé con el simulador de IAM."
+
+### Lo que sigue
+
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía, que es la primera escritura en `raw/` con el bucket de la variable de entorno si hay sorteo nuevo, y la tercera medición del arranque del job de calidad. Ese día también se renuevan los créditos de scrape.do.
+- [ ] **Cerca del 2026-12-24:** PR-061.2 (quitar `dynamodb_table`), y después PR-061.3.
+- [ ] **Cuando quiera:** quitar el registro de Lake Formation del bucket de resultados de Athena, el state de bootstrap al bucket y comparar con Cost Explorer.
