@@ -106,3 +106,15 @@ pipelines (Uruguay's nightly gold CTAS, Santa Lucía's on Thursday) use the same
 - **Something turns out to need Lake Formation over the results bucket.** Register it with the
   service-linked role (`--use-service-linked-role`), as `silver` is, and in Terraform, not by
   hand.
+
+## 6. Outcome (2026-12-18, 01:25 UTC)
+
+| Predicted | Seen |
+|---|---|
+| §2: registered with `glue-crawler-role`, hybrid off; 0 grants; the role trusts only Glue; no database or table in the bucket | yes, all four, read again from this runbook's own commands before the merge |
+| §3: one `deregister-resource`, nothing to revoke first | 1 registration and 0 grants right before; the call succeeded |
+| §4: only the two Silver locations left | `lottery-partitioned-storage-prod/silver` and `.../uy/silver` |
+| §4: both workgroups still work | `lottery-wg`: SUCCEEDED, 129 sorteos, result written under `s3://lottery-athena-results-prod/`. `lottery-uy-wg`: SUCCEEDED, 13,084 draws, result under `.../uy/` |
+
+Run by Claude at the owner's request. Next natural checks: Uruguay's nightly gold CTAS that
+same night and Santa Lucía's Thursday run, both through these workgroups.
