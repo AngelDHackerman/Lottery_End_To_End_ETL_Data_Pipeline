@@ -6,40 +6,54 @@ every other Terraform stack in this repo depends on:
 - **S3 bucket** `loteria-tf-state-<AWS_ACCOUNT_ID>` — versioned, SSE-S3 encrypted,
   all public access blocked, `prevent_destroy = true`.
 - **DynamoDB table** `loteria-tf-locks` — `PAY_PER_REQUEST`, hash key `LockID`,
-  used for state locking.
+  used for state locking until PR-061 moves every lock into the bucket
+  (`use_lockfile`).
 
-It intentionally uses **local state** (it is the thing that creates the remote
-backend, so it can't depend on it). You run it **once** per account.
+## Where its own state lives (PR-064)
 
-## Run once
+In the bucket it creates, under the key `bootstrap/terraform.tfstate`, next to
+`main/` and `uy/`. Until PR-064 it was a local, gitignored `terraform.tfstate` on
+one laptop with no copy. `backend.tf` declares the key, encryption and the S3 lock
+(`use_lockfile`); `bucket` and `region` come from the gitignored `backend.hcl`.
+
+## Running it (an account where the bucket exists)
 
 ```bash
-cd terraform/bootstrap
-terraform init -lockfile=readonly   # providers exactly as .terraform.lock.hcl pins them
-terraform apply -var="aws_account_id=<YOUR_12_DIGIT_ACCOUNT_ID>"
-# region defaults to us-east-1; override with -var="aws_region=..."
+cp terraform/bootstrap/backend.hcl.example terraform/bootstrap/backend.hcl
+# edit backend.hcl: bucket = loteria-tf-state-<your account id>
+make bootstrap        # init against the remote state, then plan + apply (asks for yes)
 ```
 
 Look up your account id with: `aws sts get-caller-identity --query Account --output text`.
 
-## After apply
+## First run in a fresh account
 
-Copy the outputs into the main stack's backend config:
+There is no bucket to keep the state in yet, so the very first apply is local and
+the state moves into the new bucket right after:
+
+```bash
+cd terraform/bootstrap
+mv backend.tf backend.tf.off                  # init without a backend: local state
+terraform init -lockfile=readonly
+terraform apply -var="aws_account_id=$(aws sts get-caller-identity --query Account --output text)"
+mv backend.tf.off backend.tf                  # now the bucket exists
+cp backend.hcl.example backend.hcl            # and set the bucket in it
+terraform init -backend-config=backend.hcl -backend-config=key=bootstrap/terraform.tfstate \
+  -migrate-state -lockfile=readonly           # copies the local state into the bucket
+rm terraform.tfstate terraform.tfstate.backup # the bucket holds it now
+```
+
+Then copy the outputs into the main stack's backend config:
 
 ```bash
 terraform output          # prints state_bucket_name and lock_table_name
 cp ../backend.hcl.example ../backend.hcl
-# edit ../backend.hcl: set bucket = state_bucket_name, dynamodb_table = lock_table_name
+# edit ../backend.hcl: set bucket = state_bucket_name
 ```
-
-The main stack (`terraform/`, created in PR-006) then runs
-`terraform init -backend-config=backend.hcl` to store its state remotely.
-PR-004 migrates the existing `terraform-lottery/Prod` state into the same bucket
-under the key `legacy/terraform.tfstate`.
 
 ## Scope
 
-- Do **not** migrate any existing state here — that is PR-004.
-- The local `terraform.tfstate` produced by this stack is small and gitignored.
-  If you want it remote too, you can later add a backend block pointing at the
-  very bucket it created and `terraform init -migrate-state`.
+- Do **not** put other stacks' state here by hand: each stack declares its own key.
+- The bucket holding this stack's own state is safe to manage from it: it has
+  `prevent_destroy` and versioning, and in the worst case its 5 resources can be
+  re-imported.

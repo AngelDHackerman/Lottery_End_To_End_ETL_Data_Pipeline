@@ -25,10 +25,18 @@ CODE_BUCKET ?= lambda-code-zip-prod
 # The bootstrap stack keeps LOCAL state (it creates the remote backend, so it cannot use
 # it). terraform/bootstrap/terraform.tfstate is gitignored — lose it and this target tries
 # to create a bucket that already exists.
-bootstrap: ## Create the remote Terraform state backend (PR-003/PR-039)
-	cd terraform/bootstrap && terraform init -lockfile=readonly && \
+# PR-064: bootstrap keeps its own state in the bucket it created (terraform/bootstrap/
+# backend.tf). The key goes on the command line, last, so a backend.hcl copied from another
+# stack can never point this one at that stack's state. A FRESH account has no bucket to init
+# against yet: that first run is in terraform/bootstrap/README.md, not here.
+bootstrap: ## Plan/apply the remote Terraform state backend, against its own remote state (PR-003/PR-039/PR-064)
+	@test -f terraform/bootstrap/backend.hcl || { \
+	  echo "terraform/bootstrap/backend.hcl is missing — cp terraform/bootstrap/backend.hcl.example terraform/bootstrap/backend.hcl"; \
+	  echo "(fresh account with no state bucket yet: see terraform/bootstrap/README.md)"; \
+	  exit 1; }
+	cd terraform/bootstrap && terraform init -backend-config=backend.hcl \
+	  -backend-config=key=bootstrap/terraform.tfstate -input=false -lockfile=readonly && \
 	  terraform apply -var="aws_account_id=$$(aws sts get-caller-identity --query Account --output text)"
-	@echo "Next: cp terraform/backend.hcl.example terraform/backend.hcl and fill in the bucket."
 
 secrets: ## Create the pipeline secret in Secrets Manager; refuses if it exists (PR-039)
 	bash scripts/seed_secrets.sh

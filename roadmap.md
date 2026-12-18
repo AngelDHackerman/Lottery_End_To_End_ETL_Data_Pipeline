@@ -4414,6 +4414,24 @@ credentials, so nothing uses it.
 > `uy/silver`. One query per workgroup afterwards: `lottery-wg` SUCCEEDED (129 sorteos) and
 > `lottery-uy-wg` SUCCEEDED (13,084 draws), each result file written to the bucket.
 
+## PR-064 — The bootstrap stack keeps its state in the bucket it created
+**Filed 2026-12-18, from the design review (Parada 10b).**
+
+**The gap.** `terraform/bootstrap/` (the state bucket and the DynamoDB lock table) kept its
+own state in a local, gitignored file on one laptop with no copy: the same kind of single
+point of loss as the legacy state lost before PR-004.
+
+> **PR-064 (2026-12-18).** Built; migration pending. Runbook:
+> [`docs/runbooks/PR-064-bootstrap-remote-state.md`](docs/runbooks/PR-064-bootstrap-remote-state.md).
+>
+> - `backend.tf` with key `bootstrap/terraform.tfstate` and the S3 lock only (this stack owns
+>   the DynamoDB table PR-061.3 will delete); `backend.hcl.example`; `required_version >= 1.11`;
+>   `make bootstrap` passes the key last, as `uy-tf-init` does; the README documents the first
+>   run in a fresh account (local apply, then `-migrate-state`).
+> - Done before PR-061.2/.3, by the owner's choice: the backend does not use the table, so the
+>   order does not matter, and the state stops living only on the laptop now.
+> - Before: local state 5 resources, plan **No changes**, local file backed up.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4527,3 +4545,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-18): .1 merged, both stacks take both locks, plans `No changes`; .2 around 2026-12-24 | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) |
 | 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
 | 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | **merged + done** (2026-12-18): deregistered; both workgroups still read Silver and write their results | [PR #220](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/220) |
+| 064 | **The bootstrap stack keeps its state in the bucket it created** — key `bootstrap/terraform.tfstate`, S3 lock only; until now a local file on one laptop. Nothing changes in AWS but one new object | in-progress (2026-12-18): built; `-migrate-state` pending | [PR-064 runbook](docs/runbooks/PR-064-bootstrap-remote-state.md) |

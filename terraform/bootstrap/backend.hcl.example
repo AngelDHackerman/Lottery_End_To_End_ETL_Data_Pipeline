@@ -1,0 +1,9 @@
+# Backend configuration for the BOOTSTRAP stack (terraform/bootstrap/), PR-064.
+# Copy to backend.hcl (gitignored) and fill in the bucket this stack created:
+#   aws sts get-caller-identity --query Account --output text
+#
+# No `key` here: `make bootstrap` passes key=bootstrap/terraform.tfstate on the command line,
+# last, so a copied file can never point this stack at another stack's state.
+
+bucket = "loteria-tf-state-<AWS_ACCOUNT_ID>"
+region = "us-east-1"
