@@ -155,6 +155,7 @@
       Si un `revoke` dice que el grant no existe (puede pasar con un rol ya borrado), no importa: lo que cuenta son los dos ceros.
   - **Rarezas para revisar después:** el bucket de resultados de Athena también está registrado en Lake Formation, con el rol de los crawlers y sin modo híbrido. Además, los notebooks viejos apuntan a `processed/` de un bucket que ya no existe (`lottery-raw-data-prod`).
     - **Revisado el 2026-12-17 (solo lectura):** siguen abiertas las dos. Ver la revisión de pendientes del 2026-12-17 al final.
+    - **El registro de Athena se quitó el 2026-12-18 (PR-063).** Queda abierta solo la de los notebooks.
 - **Tablas: Terraform vs crawler.** Yo recordaba que Uruguay estaba en Terraform y Santa Lucía en crawler, pero ya no es así: los esquemas de plata de los dos países están en Terraform (Santa Lucía desde PR-045.2, importado). La diferencia real está en las particiones: Santa Lucía las registra con un crawler (con el esquema bloqueado) y Uruguay usa *partition projection*, sin crawler. El oro, en los dos, lo crea el pipeline (CTAS o Lambda), no Terraform.
   - **Decisión:** medir *partition projection* para Santa Lucía en un PR aparte. Quitaría 2 crawlers y el paso de polling de Step Functions. Hay que medirlo antes porque `sorteo` es texto y un rango amplio haría que una consulta sin filtro revise miles de prefijos.
   - **Medición (2026-12-09): no conviene.** AWS da el criterio: *"If more than half of your projected partitions are empty, it is recommended that you use traditional partitions"* (documentación de Athena, partition projection). Lo medí con los datos reales, sin crear nada en AWS:
@@ -1250,7 +1251,7 @@ Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada pas
 
 - Lo que había coincidía con la Parada 3: 5 grants `DATA_LOCATION_ACCESS` (4 sobre las 2 ubicaciones cripto y 1 mío sobre el bucket cripto de bronce, que nunca estuvo registrado) y 2 registros.
 - Claude corrió los comandos de la Parada 3 tal cual, con `bash`. El chequeo final dio **0 y 0**. Con eso, la baja del proyecto cripto quedó cerrada del todo.
-- **En Lake Formation quedan solo 3 ubicaciones registradas, todas de este proyecto:** `silver`, `uy/silver` y el bucket de resultados de Athena. Esta última sigue siendo una rareza para revisar después (Parada 3).
+- **En Lake Formation quedan solo 3 ubicaciones registradas, todas de este proyecto:** `silver`, `uy/silver` y el bucket de resultados de Athena. Esta última sigue siendo una rareza para revisar después (Parada 3). **Actualización:** PR-063 la quitó el 2026-12-18; quedan 2.
 
 ### Respuesta corta para la charla
 
@@ -1305,7 +1306,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 9 | ~~Sacar el bucket de datos del secreto~~ | **Hecho el 2026-12-18** (PR-062, #218). Ver la sección del 2026-12-18 al final |
 | Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | **En curso.** PR-061.1 (#217) mergeado el 2026-12-18: los dos stacks toman los dos candados. Faltan .2 (quitar `dynamodb_table`, cerca del 12-24) y .3 (borrar la tabla desde bootstrap) |
 | Parada 10 (b) | State de bootstrap al bucket | No empezado. Va después de (a) |
-| Parada 3 (rareza) | El bucket de resultados de Athena está registrado en Lake Formation | **Revisado hoy (solo lectura):** lo registraron a mano el 2026-06-08, antes del refactor, con el rol `glue-crawler-role` y sin modo híbrido. No tiene grants, no está en Terraform y ninguna tabla de ningún catálogo apunta ahí. No hace nada, pero hay que explicarlo. Arreglo: quitar el registro, con un runbook chico como el de PR-058 |
+| Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
 | Parada 13 | Comparar la estimación de costos con Cost Explorer | No empezado. Es solo lectura y se puede hacer cualquier día |
 | Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
@@ -1323,7 +1324,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 
 1. **`use_lockfile` (Parada 10a).** En curso: .1 hecho el 2026-12-18; .2 y .3 después de una semana con los dos candados.
 2. ~~**Sacar el bucket del secreto (Parada 9).**~~ Hecho el 2026-12-18 (PR-062).
-3. **Quitar el registro de Lake Formation del bucket de resultados de Athena.** Runbook chico, sin Terraform.
+3. ~~**Quitar el registro de Lake Formation del bucket de resultados de Athena.**~~ Hecho el 2026-12-18 (PR-063).
 4. **State de bootstrap al bucket (Parada 10b)**, después de (1).
 5. **Cost Explorer**, cuando quiera: es solo lectura.
 
@@ -1364,4 +1365,26 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía, que es la primera escritura en `raw/` con el bucket de la variable de entorno si hay sorteo nuevo, y la tercera medición del arranque del job de calidad. Ese día también se renuevan los créditos de scrape.do.
 - [ ] **Cerca del 2026-12-24:** PR-061.2 (quitar `dynamodb_table`), y después PR-061.3.
-- [ ] **Cuando quiera:** quitar el registro de Lake Formation del bucket de resultados de Athena, el state de bootstrap al bucket y comparar con Cost Explorer.
+- [ ] **Cuando quiera:** ~~quitar el registro de Lake Formation del bucket de resultados de Athena~~ (hecho, PR-063), el state de bootstrap al bucket y comparar con Cost Explorer.
+
+## Viernes 2026-12-18 (madrugada) — el bucket de resultados de Athena sale de Lake Formation (PR-063)
+
+- **Qué era:** Lake Formation tenía registrado el bucket entero de resultados de Athena, con el rol `glue-crawler-role`, fuera de Terraform.
+- **De dónde salió:** lo creó el stack viejo el 2025-07-11 (`terraform-lottery/Prod/lake_formation.tf`). Cuando PR-015 borró ese stack, el registro siguió vivo en AWS. El 12-17 anoté que lo habían registrado a mano en junio de 2026; eso estaba mal: junio es solo su última modificación.
+- **Por qué no hacía nada:**
+  - Un registro con rol propio necesita que el rol confíe en `lakeformation.amazonaws.com`. `glue-crawler-role` solo confía en `glue.amazonaws.com`, así que Lake Formation nunca pudo usarlo.
+  - No tenía grants, y ninguna base ni tabla apunta a ese bucket.
+  - Athena escribe los resultados de los dos workgroups con las credenciales IAM de quien consulta, no a través de Lake Formation.
+- **Cómo se quitó:** el PR #220 trae solo el runbook; no hay Terraform. Claude lo mergeó y quitó el registro cuando se lo pedí: un solo `deregister-resource`, sin grants que revocar antes.
+- **Verificación:** una consulta en cada workgroup. Cada una lee plata a través de los registros que se quedan y escribe su resultado en el bucket que ya no está registrado. `lottery-wg` dio 129 sorteos y `lottery-uy-wg` 13.084, las dos SUCCEEDED.
+- **Cómo quedó Lake Formation:** registra solo `silver` y `uy/silver`, las dos con el rol de servicio de Lake Formation y en Terraform.
+- **Lección:** un recurso fuera de Terraform puede llevar años sin hacer nada y nadie se entera, porque no falla. Revisar qué rol usa y si ese rol confía en el servicio que lo necesita es la forma rápida de saber si de verdad hace algo.
+- **Respuesta corta para la charla:** "¿Qué registra Lake Formation? Solo las dos capas de plata. Había un tercer registro, heredado del Terraform viejo, que nunca funcionó porque su rol no confiaba en Lake Formation. Lo encontré en la revisión de diseño, comprobé que nada lo usaba y lo quité con un runbook."
+
+### Lo que sigue
+
+- [ ] **Esta noche (2026-12-18):** la corrida de Uruguay usa `lottery-uy-wg` en el paso del oro.
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía (primera escritura en `raw/` por el camino nuevo de PR-062 si hay sorteo, y tercera medición del arranque del job de calidad).
+- [ ] **Cerca del 2026-12-24:** PR-061.2 y después PR-061.3.
+- [ ] **Cuando quiera:** el state de bootstrap al bucket, Cost Explorer y decidir qué hacer con `legacy/terraform.tfstate` en el bucket del state.

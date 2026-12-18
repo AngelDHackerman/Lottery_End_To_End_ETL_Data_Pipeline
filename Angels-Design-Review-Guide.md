@@ -336,6 +336,8 @@ crudo nunca se pisa, y nadie más que root y dos roles puntuales puede borrar.
 
   Hoy hay ubicaciones registradas para `silver/` y `uy/silver/`, pero también para `processed/`.
   ¿Siguen haciendo falta las de `processed/`? Anótalo como hallazgo, no lo cambies.
+  **Resuelto:** PR-058 retiró las 3 de `processed/` (2026-12-17) y PR-063 el registro del bucket
+  de resultados de Athena (2026-12-18). Hoy quedan solo `silver/` y `uy/silver/`.
 - [ ] Glue Data Catalog: `aws glue get-tables --database-name lottery_santalucia_db` y lo mismo
   con `lottery_uy_db`. ¿Cuáles tablas declara Terraform y cuáles crea un crawler o un CTAS?
 

@@ -4409,6 +4409,11 @@ credentials, so nothing uses it.
 > - Verified by one query per workgroup: each reads Silver through the registrations that stay
 >   and writes its result to the bucket that no longer is registered.
 
+> **PR-063 done (2026-12-18, 01:25 UTC).** #220 merged with CI green; the registration was
+> removed (1 registration and 0 grants before). Lake Formation now registers only `silver` and
+> `uy/silver`. One query per workgroup afterwards: `lottery-wg` SUCCEEDED (129 sorteos) and
+> `lottery-uy-wg` SUCCEEDED (13,084 draws), each result file written to the bucket.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4521,4 +4526,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
 | 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-18): .1 merged, both stacks take both locks, plans `No changes`; .2 around 2026-12-24 | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) |
 | 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
-| 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | in-progress (2026-12-18): runbook written, checks clean; the step is pending | [PR-063 runbook](docs/runbooks/PR-063-athena-results-lf.md) |
+| 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | **merged + done** (2026-12-18): deregistered; both workgroups still read Silver and write their results | [PR #220](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/220) |
