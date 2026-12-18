@@ -816,6 +816,7 @@ flowchart TB
 **Respuesta corta:** "Bootstrap es el stack chiquito que crea el bucket del estado y la tabla del lock; se corre una vez por cuenta. Su estado es local por el huevo y la gallina: no puede guardarse en un bucket que él mismo crea."
 
 - **La parte honesta:** ese archivo local tiene el mismo riesgo que el estado que ya perdí: está solo en mi laptop, en `.gitignore`, sin copia. Perderlo cuesta poco (son 2 recursos con `prevent_destroy`; `make bootstrap` fallaría sin romper nada y se arregla importando esos 2), pero se puede evitar (ver pendientes).
+- **Actualización (2026-12-18):** ya no es local. PR-064 (#222) lo movió al bucket, con la key `bootstrap/terraform.tfstate`. Respuesta nueva: "Su state vive en el mismo bucket que él crea. Solo la primera corrida en una cuenta nueva es local, porque el bucket todavía no existe: se aplica local y después se migra con `-migrate-state`."
 
 ### ¿Qué son los "data sources diferidos"?
 
@@ -856,7 +857,7 @@ flowchart TB
   2. Cuando los dos stacks ya corrieron así, quitar `dynamodb_table` de los dos `backend.tf` y de `backend.hcl.example`.
   3. Quitar `aws_dynamodb_table.tf_locks` de bootstrap (no tiene `prevent_destroy`) y aplicar: se borra la tabla.
   - **A revisar antes:** el candado es un archivo `<key>.tflock` junto al estado, y el bucket tiene versionado, así que cada `plan` deja una versión vieja y un delete marker. Son bytes, pero conviene una regla de ciclo de vida que expire las versiones viejas de `*.tflock` (no las del estado).
-- **(b) Mover el estado de bootstrap al bucket que él mismo creó.** Agregar a `terraform/bootstrap/` un `backend "s3"` con su propia key (por ejemplo `bootstrap/terraform.tfstate`) y `use_lockfile = true`, y correr `terraform init -migrate-state`. Así deja de existir un estado que vive solo en mi laptop. Hacerlo **después de (a)**, para que bootstrap ya no maneje la tabla. El riesgo que queda: si se perdiera el bucket, se pierde también el estado de bootstrap, pero el bucket tiene `prevent_destroy` y versionado, y en el peor caso son 2 recursos que se importan.
+- ~~**(b) Mover el estado de bootstrap al bucket que él mismo creó.**~~ **Hecho el 2026-12-18 (PR-064, #222), antes de (a) por decisión mía.** Agregar a `terraform/bootstrap/` un `backend "s3"` con su propia key (por ejemplo `bootstrap/terraform.tfstate`) y `use_lockfile = true`, y correr `terraform init -migrate-state`. Así deja de existir un estado que vive solo en mi laptop. Hacerlo **después de (a)**, para que bootstrap ya no maneje la tabla. El riesgo que queda: si se perdiera el bucket, se pierde también el estado de bootstrap, pero el bucket tiene `prevent_destroy` y versionado, y en el peor caso son 2 recursos que se importan.
 
 ## Parada 11 — Empaquetado y contenedores (2026-12-06)
 
@@ -1115,7 +1116,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
 
 - ~~Retirar `module.network` (Parada 9)~~ **Hecho 2026-12-17** (PR-060, #215).
 - ~~Sacar el bucket de datos del secreto (Parada 9)~~ **Hecho 2026-12-18** (PR-062, #218).
-- Candado del state en el bucket (`use_lockfile`) y el state de bootstrap al bucket (Parada 10), con calma y sin deploys pendientes.
+- Candado del state en el bucket (`use_lockfile`, en curso: PR-061) y ~~el state de bootstrap al bucket~~ (hecho, PR-064) (Parada 10).
 - ~~Medir partition projection para silver de SL (Parada 6)~~ **Hecho 2026-12-09: no conviene** (1,5 % de particiones llenas; ver Parada 3). Queda la idea de que el transformer registre sus particiones.
 - ~~Retirar `processed/` (Parada 6)~~ **Hecho 2026-12-17** (#207, PR-058), con la limpieza de los registros cripto de Lake Formation. Ver la sección del 2026-12-17 al final.
 - Después: preguntas de jurado y el puente a ML (que sigue en pausa hasta que termine mi README).
@@ -1261,7 +1262,7 @@ Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada pas
 
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
-- Pendientes de las paradas que siguen abiertos: ~~retirar `module.network`~~ (hecho, PR-060), ~~sacar el bucket de datos del secreto~~ (hecho, PR-062), `use_lockfile` (en curso, PR-061) y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML. La lista completa está en la revisión de pendientes de abajo.
+- Pendientes de las paradas que siguen abiertos: ~~retirar `module.network`~~ (hecho, PR-060), ~~sacar el bucket de datos del secreto~~ (hecho, PR-062), `use_lockfile` (en curso, PR-061) y ~~el state de bootstrap al bucket~~ (hecho, PR-064). Después, preguntas de jurado y el puente a ML. La lista completa está en la revisión de pendientes de abajo.
 
 ## Jueves 2026-12-17 (noche) — `module.network` retirado (PR-060)
 
@@ -1305,7 +1306,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 |---|---|---|
 | Parada 9 | ~~Sacar el bucket de datos del secreto~~ | **Hecho el 2026-12-18** (PR-062, #218). Ver la sección del 2026-12-18 al final |
 | Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | **En curso.** PR-061.1 (#217) mergeado el 2026-12-18: los dos stacks toman los dos candados. Faltan .2 (quitar `dynamodb_table`, cerca del 12-24) y .3 (borrar la tabla desde bootstrap) |
-| Parada 10 (b) | State de bootstrap al bucket | No empezado. Va después de (a) |
+| Parada 10 (b) | ~~State de bootstrap al bucket~~ | **Hecho el 2026-12-18** (PR-064, #222). Lo hicimos antes de (a): el backend de bootstrap usa solo el candado de S3, así que el orden no importaba |
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
 | Parada 13 | Comparar la estimación de costos con Cost Explorer | No empezado. Es solo lectura y se puede hacer cualquier día |
@@ -1325,7 +1326,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 1. **`use_lockfile` (Parada 10a).** En curso: .1 hecho el 2026-12-18; .2 y .3 después de una semana con los dos candados.
 2. ~~**Sacar el bucket del secreto (Parada 9).**~~ Hecho el 2026-12-18 (PR-062).
 3. ~~**Quitar el registro de Lake Formation del bucket de resultados de Athena.**~~ Hecho el 2026-12-18 (PR-063).
-4. **State de bootstrap al bucket (Parada 10b)**, después de (1).
+4. ~~**State de bootstrap al bucket (Parada 10b)**~~ Hecho el 2026-12-18 (PR-064), antes de (1).
 5. **Cost Explorer**, cuando quiera: es solo lectura.
 
 ## Viernes 2026-12-18 (madrugada) — `use_lockfile` paso 1 y el bucket fuera del secreto
@@ -1387,4 +1388,31 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía (primera escritura en `raw/` por el camino nuevo de PR-062 si hay sorteo, y tercera medición del arranque del job de calidad).
 - [ ] **Cerca del 2026-12-24:** PR-061.2 y después PR-061.3.
-- [ ] **Cuando quiera:** el state de bootstrap al bucket, Cost Explorer y decidir qué hacer con `legacy/terraform.tfstate` en el bucket del state.
+- [ ] **Cuando quiera:** ~~el state de bootstrap al bucket~~ (hecho, PR-064), Cost Explorer y decidir qué hacer con `legacy/terraform.tfstate` en el bucket del state.
+
+## Viernes 2026-12-18 (madrugada) — el state de bootstrap al bucket (PR-064)
+
+- **Qué era:** el stack `terraform/bootstrap/` crea el bucket del state y la tabla de locks. Su propio state vivía en un archivo local, en `.gitignore`, solo en mi laptop y sin copia: el mismo riesgo que el state que ya perdí antes de PR-004.
+- **El orden:** mis notas decían hacerlo después de `use_lockfile` (PR-061). Claude me preguntó y elegí hacerlo antes: el backend de bootstrap usa solo el candado de S3, no la tabla de DynamoDB que él mismo maneja, así que el orden no importaba. Y así el state dejó de vivir solo en la laptop desde hoy.
+- **Antes de tocar nada:** copia de respaldo del archivo local en `~/backups/loteria-bootstrap-state-2026-12-18/`, y un plan con el state local que dio `No changes` (5 recursos).
+- **El PR (#222):**
+  - `backend.tf` con la key `bootstrap/terraform.tfstate` y solo el candado de S3.
+  - `backend.hcl.example`; el `backend.hcl` real queda en `.gitignore`, como en los otros dos stacks.
+  - `make bootstrap` inicializa contra el bucket y pasa la key al final, como Uruguay.
+  - El README explica la primera corrida en una cuenta nueva: como el bucket todavía no existe, se aplica local y después se migra. Claude comprobó en un directorio de prueba que, con `backend.tf` presente, Terraform no deja hacer el plan sin backend.
+- **La migración (la hizo Claude cuando se lo pedí):** creó `backend.hcl` y corrió `terraform init -migrate-state -force-copy`.
+  - El state quedó en el bucket (8.513 bytes, el mismo tamaño que el original).
+  - Los mismos 5 recursos, con los mismos IDs que la copia de respaldo.
+  - `make bootstrap` dio `No changes` y el candado de S3 funcionó.
+  - Terraform dejó el archivo local vacío y una copia `.backup`; los dos se movieron a la carpeta de respaldo.
+- **Cómo quedó el bucket del state:** `bootstrap/`, `main/` y `uy/`, más el `legacy/` viejo, que sigue siendo un hallazgo sin decidir.
+- **Lección:** un state "chiquito y fácil de reconstruir" igual es un punto único de pérdida. Moverlo cuesta un PR y un `init`; perderlo cuesta una tarde de `import`.
+- **Respuesta corta para la charla:** "¿Dónde vive el state de bootstrap, si él crea el bucket? En el mismo bucket. La primera vez en una cuenta nueva se aplica local, porque el bucket no existe; después se migra. Hasta diciembre era un archivo local sin copia, y lo moví."
+
+### Lo que sigue
+
+- [ ] **Esta noche (2026-12-18):** la corrida de Uruguay.
+- [ ] **Sábado 2026-12-19 y martes 2026-12-22:** los pozos del 12-06 y el 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
+- [ ] **Cerca del 2026-12-24:** PR-061.2 (quitar `dynamodb_table`; también de mi `backend.hcl` local) y PR-061.3 (borrar la tabla desde bootstrap, ya con el state remoto, y la regla de lifecycle para los `.tflock`).
+- [ ] **Cuando quiera:** Cost Explorer y decidir qué hacer con `legacy/terraform.tfstate`.

@@ -581,8 +581,8 @@ no se recreó.
   inicializa con `../backend.hcl`: ese archivo fija `key = main/...`, pisa la key del stack y el
   plan querría destruir todo.
 - [ ] El estado: bucket `loteria-tf-state-<account-id>`, tabla de lock `loteria-tf-locks`. Lee
-  [`terraform/bootstrap/README.md`](terraform/bootstrap/README.md). ¿Por qué el bootstrap tiene
-  su propio estado local?
+  [`terraform/bootstrap/README.md`](terraform/bootstrap/README.md). ¿Por qué el bootstrap tenía
+  su propio estado local, y cómo se movió al bucket que él mismo crea (PR-064, 2026-12-18)?
 - [ ] Corre los dos planes y comprueba que dan `No changes`:
   - `make tf-plan` para el stack principal;
   - `make uy-tf-plan` para Uruguay.
