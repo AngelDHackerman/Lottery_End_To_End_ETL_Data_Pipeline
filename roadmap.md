@@ -4344,6 +4344,12 @@ lifecycle rule for the `.tflock` versions.
 > - After the merge: one `terraform init -reconfigure` in `terraform/` (`make tf-init` does
 >   not pass it; `make uy-tf-init` already does).
 
+> **PR-061.1 merged (2026-12-18, 00:25 UTC).** #217 with CI green. The main tree ran its one
+> `init -reconfigure`; the plan afterwards took both locks and read **No changes**, and
+> `main/terraform.tfstate.tflock` got a version and a delete marker from it. The
+> `dynamodb_table` warning stays until .2. Next: .2 after a week of plans with both locks
+> (around 2026-12-24).
+
 ## PR-062 — The data bucket leaves the secret
 **Filed 2026-12-18, from the design review (Parada 9).**
 
@@ -4365,6 +4371,24 @@ read the secret, and with it the token.
 >   known `gold_purge` phantom). `make test`: 1,522 passed, coverage 99.79 %.
 > - After a green Thursday, the owner removes the two bucket keys from the secret by hand
 >   (runbook §5), which also closes PR-041's follow-up for the simple bucket's key.
+
+> **PR-062 applied and verified (2026-12-18).** #218 merged with CI green. Saved plan from
+> `master` **0/5/0**, applied **0/4/0** (the `gold_purge` phantom read back the same hash), then
+> `make upload-glue`. Afterwards the job has no `--LOTERIA_SECRET_NAME`, IAM's simulator says
+> `implicitDeny` for the transformer's role on the secret and `allowed` for the extractor's,
+> and `make tf-plan` reads `No changes`.
+>
+> - **A manual run instead of waiting for Thursday** (`verify-062-1797555381`, 00:56–01:01
+>   UTC): SUCCEEDED. The extractor, on a fresh container, read the token (two proxy calls,
+>   HTTP 200) and the bucket from `PARTITIONED_BUCKET` (found Ordinario 3146 already in
+>   Silver, so `file: null`); no log line mentions the token. The transformer logged the
+>   bucket from its argument and scanned 129 raw files against 129 sorteos. DQ and gold green,
+>   gold rows unchanged.
+> - **Then the secret was trimmed** (runbook §5, run by Claude at the owner's request): it
+>   held 2 keys, not 3, because the simple bucket's key was already gone. The bucket key went;
+>   `scrape_do_token` is the only key, the token unchanged, the description updated, the
+>   previous version kept as `AWSPREVIOUS`. `get_scrape_do_token()` reads the new payload.
+> - Still to see: the first raw write on the new path, on the next Thursday with a new draw.
 
 # Open later (deferred decisions)
 
@@ -4476,5 +4500,5 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 058 | **The legacy `processed/` prefix is retired** — the pre-PR-012 Parquet copy (267 versions, every draw also in `silver/`) and what hung off it, all outside Terraform: 2 crawlers, 2 Glue tables with their Lake Formation grants, 3 Lake Formation locations with 5 grants. Runbook only, every step by hand | **merged + done** (2026-12-17): §3 checks clean (267 versions / 0 markers, nothing only in `processed/`, no view reads the tables); §4a–c by the admin user, each ending at 0; §4d by root, 0 versions and 0 markers left; Athena still reads Silver, `terraform plan` `No changes`. Same day, the 2 orphan Lake Formation locations of the retired crypto project and their 5 grants removed | [PR #207](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/207) |
 | 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | **merged** (2026-12-13): no AWS change; no Terraform CLI or provider upgrade until HashiCorp says the signing keys are rotated | [PR #211](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/211) |
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
-| 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-17): .1 built, both plans `No changes` on the branch | [PR-061.1 runbook](docs/runbooks/PR-061.1-use-lockfile.md) |
-| 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | in-progress (2026-12-18): built, plan `0/5/0` on the branch; apply pending | [PR-062 runbook](docs/runbooks/PR-062-bucket-out-of-secret.md) |
+| 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-18): .1 merged, both stacks take both locks, plans `No changes`; .2 around 2026-12-24 | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) |
+| 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
