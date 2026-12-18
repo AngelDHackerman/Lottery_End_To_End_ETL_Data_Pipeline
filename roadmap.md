@@ -4323,6 +4323,27 @@ infrastructure nobody used that still had to be explained.
 > Afterwards: no `lottery-vpc-prod`, no `module.network` in the state, `make tf-plan` **No
 > changes**. Still to see: the next scheduled run of each country.
 
+## PR-061 — The state lock moves from DynamoDB into the state bucket
+**Filed 2026-12-17, from the design review (Parada 10a).**
+
+**The gap.** Both stacks lock their state with the DynamoDB table `loteria-tf-locks`. Since
+Terraform 1.11 the S3 backend locks with a `<key>.tflock` object next to the state
+(`use_lockfile`), and `dynamodb_table` is deprecated: every plan prints a warning. Three PRs, one
+apply each, so no two shells ever hold different locks on the same state: **.1** sets both
+locks, **.2** drops `dynamodb_table`, **.3** retires the table from bootstrap and adds a
+lifecycle rule for the `.tflock` versions.
+
+> **PR-061.1 (2026-12-17).** No AWS change. Runbook:
+> [`docs/runbooks/PR-061.1-use-lockfile.md`](docs/runbooks/PR-061.1-use-lockfile.md).
+>
+> - `use_lockfile = true` next to `dynamodb_table` in both `backend.tf`; `required_version
+>   >= 1.11` in both stacks. Bootstrap untouched.
+> - Measured on the branch: `init -reconfigure` and a plan of each stack, both `No changes`;
+>   each plan left one version and one delete marker on its `.tflock`, the lock taken and
+>   released.
+> - After the merge: one `terraform init -reconfigure` in `terraform/` (`make tf-init` does
+>   not pass it; `make uy-tf-init` already does).
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4433,3 +4454,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 058 | **The legacy `processed/` prefix is retired** — the pre-PR-012 Parquet copy (267 versions, every draw also in `silver/`) and what hung off it, all outside Terraform: 2 crawlers, 2 Glue tables with their Lake Formation grants, 3 Lake Formation locations with 5 grants. Runbook only, every step by hand | **merged + done** (2026-12-17): §3 checks clean (267 versions / 0 markers, nothing only in `processed/`, no view reads the tables); §4a–c by the admin user, each ending at 0; §4d by root, 0 versions and 0 markers left; Athena still reads Silver, `terraform plan` `No changes`. Same day, the 2 orphan Lake Formation locations of the retired crypto project and their 5 grants removed | [PR #207](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/207) |
 | 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | **merged** (2026-12-13): no AWS change; no Terraform CLI or provider upgrade until HashiCorp says the signing keys are rotated | [PR #211](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/211) |
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
+| 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-17): .1 built, both plans `No changes` on the branch | [PR-061.1 runbook](docs/runbooks/PR-061.1-use-lockfile.md) |

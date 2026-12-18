@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.7"
+  required_version = ">= 1.11" # PR-061.1: use_lockfile in the S3 backend
 
   required_providers {
     aws = {
