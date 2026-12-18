@@ -4390,6 +4390,25 @@ read the secret, and with it the token.
 >   previous version kept as `AWSPREVIOUS`. `get_scrape_do_token()` reads the new payload.
 > - Still to see: the first raw write on the new path, on the next Thursday with a new draw.
 
+## PR-063 — The Athena results bucket leaves Lake Formation
+**Filed 2026-12-18, from the design review (Parada 3, "rarezas").**
+
+**The gap.** Lake Formation registers the whole Athena results bucket, with
+`glue-crawler-role` as its data-access role. The legacy stack created it (2025-07-11) and it
+outlived that stack's deletion in PR-015, outside Terraform. It cannot work, because
+`glue-crawler-role` trusts only `glue.amazonaws.com`, not Lake Formation. It also has no grants,
+no database or table stored under it, and Athena writes results with the caller's IAM
+credentials, so nothing uses it.
+
+> **PR-063 (2026-12-18).** Runbook only, nothing in Terraform. Runbook:
+> [`docs/runbooks/PR-063-athena-results-lf.md`](docs/runbooks/PR-063-athena-results-lf.md).
+>
+> - One manual call by the admin user: `deregister-resource` (no grants to revoke).
+> - Checked first, read-only: registered with `glue-crawler-role` and hybrid off, 0 grants,
+>   the role trusts only Glue, and no database or table points into the bucket.
+> - Verified by one query per workgroup: each reads Silver through the registrations that stay
+>   and writes its result to the bucket that no longer is registered.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4502,3 +4521,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
 | 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-18): .1 merged, both stacks take both locks, plans `No changes`; .2 around 2026-12-24 | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) |
 | 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
+| 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | in-progress (2026-12-18): runbook written, checks clean; the step is pending | [PR-063 runbook](docs/runbooks/PR-063-athena-results-lf.md) |
