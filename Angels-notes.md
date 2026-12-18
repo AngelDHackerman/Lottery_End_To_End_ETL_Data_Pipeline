@@ -1,5 +1,5 @@
 # Notas De Angel
-> Estas son mis notas personales, es una verificacion como Qa haciendo algo como una "Ingenieria Inversa" del proyecto, a este punto la fase de "Data Engineering" fue concluida de forma exitosa, ahora toca revalidar todo lo que se ha trabajado y verificar si mis decisiones tecnicas son justificables o necesitan una mejora o un mejor juicio con el objetivo de "Defender mi Tesis" asi como no solo confiar en lo que me ha sugerido una AI. 
+> Estas son mis notas personales, es una verificacion como Qa haciendo algo como una "Ingenieria Inversa" del proyecto, a este punto la fase de "Data Engineering" fue concluida de forma exitosa, ahora toca revalidar todo lo que se ha trabajado y verificar si mis decisiones tecnicas son justificables o necesitan una mejora o un mejor juicio con el objetivo de "Defender mi Tesis" asi como no solo confiar en lo que me ha sugerido una AI.
 
 ## Parada 1 — Las fuentes (2026-11-25)
 
@@ -154,6 +154,7 @@
 
       Si un `revoke` dice que el grant no existe (puede pasar con un rol ya borrado), no importa: lo que cuenta son los dos ceros.
   - **Rarezas para revisar después:** el bucket de resultados de Athena también está registrado en Lake Formation, con el rol de los crawlers y sin modo híbrido. Además, los notebooks viejos apuntan a `processed/` de un bucket que ya no existe (`lottery-raw-data-prod`).
+    - **Revisado el 2026-12-17 (solo lectura):** siguen abiertas las dos. Ver la revisión de pendientes del 2026-12-17 al final.
 - **Tablas: Terraform vs crawler.** Yo recordaba que Uruguay estaba en Terraform y Santa Lucía en crawler, pero ya no es así: los esquemas de plata de los dos países están en Terraform (Santa Lucía desde PR-045.2, importado). La diferencia real está en las particiones: Santa Lucía las registra con un crawler (con el esquema bloqueado) y Uruguay usa *partition projection*, sin crawler. El oro, en los dos, lo crea el pipeline (CTAS o Lambda), no Terraform.
   - **Decisión:** medir *partition projection* para Santa Lucía en un PR aparte. Quitaría 2 crawlers y el paso de polling de Step Functions. Hay que medirlo antes porque `sorteo` es texto y un rango amplio haría que una consulta sin filtro revise miles de prefijos.
   - **Medición (2026-12-09): no conviene.** AWS da el criterio: *"If more than half of your projected partitions are empty, it is recommended that you use traditional partitions"* (documentación de Athena, partition projection). Lo medí con los datos reales, sin crear nada en AWS:
@@ -747,6 +748,8 @@ flowchart TB
 
 **Respuesta corta:** "Por herencia. Existía para SageMaker Studio, que sí corría dentro de la VPC y llegaba a S3 por el endpoint. PR-052 quitó SageMaker y el módulo se quedó sin consumidores. Con `enable_internet = false` quedan la VPC, las subredes, las tablas de rutas y el endpoint Gateway de S3, que cuestan $0. No lo necesitamos y `roadmap-ml.md` tampoco lo usa, así que se retira (ver pendientes)."
 
+- **Actualización (2026-12-17):** ya no existe. PR-060 (#215) lo retiró: el apply borró los 10 recursos y el plan de después dio `No changes`. Respuesta nueva: "Existió para SageMaker Studio. Cuando SageMaker se fue, quedó sin consumidores, y lo retiré con un plan de 10 destroys después de comprobar que la VPC estaba vacía."
+
 ### ¿Qué son bandit y Trivy en el CI?
 
 **Respuesta corta:** "Son jobs del CI (`.github/workflows/ci.yml`), no hooks de pre-commit. Bandit revisa el código Python sin ejecutarlo y bloquea; Trivy revisa la configuración de Terraform y solo reporta a la pestaña Security de GitHub."
@@ -788,7 +791,7 @@ flowchart TB
 
 ### Pendientes de la parada
 
-- **Retirar el módulo `network`.** No tiene consumidores desde PR-052 (se fue SageMaker) y cuesta $0, pero es infraestructura que nadie usa y que hay que explicar. PR chico: quitar `module "network"`, sus variables (`enable_internet`, zonas) y el módulo; el plan debería mostrar solo destroys de la VPC, subredes, tablas de rutas, asociaciones y el endpoint de S3. Marcar `vpc-separation.md` como histórico o borrarlo.
+- ~~**Retirar el módulo `network`.**~~ **Hecho el 2026-12-17 (PR-060, #215).** No tiene consumidores desde PR-052 (se fue SageMaker) y cuesta $0, pero es infraestructura que nadie usa y que hay que explicar. PR chico: quitar `module "network"`, sus variables (`enable_internet`, zonas) y el módulo; el plan debería mostrar solo destroys de la VPC, subredes, tablas de rutas, asociaciones y el endpoint de S3. Marcar `vpc-separation.md` como histórico o borrarlo.
 - **Sacar el bucket de datos de Secrets Manager.** Un nombre de bucket no es un secreto, y Terraform ya lo pasa como `PARTITIONED_BUCKET` (variable de entorno de la Lambda, argumento de los jobs de Glue). El extractor lo ignora y lee el secreto; el transformer lo usa como respaldo. Al pasarlos a la variable, el rol de Glue del transformer pierde `secretsmanager:GetSecretValue`: hoy puede leer el token de scrape.do sin necesitarlo, porque el secreto es un solo JSON. Orden: (1) PR de código + Terraform, (2) desplegar y ver una corrida verde del jueves, (3) yo borro a mano del JSON la clave del bucket y la del bucket simple ya retirado. Si borro la clave antes de desplegar, el extractor actual se cae.
 
 ## Parada 10 — Terraform (2026-12-02)
@@ -1109,7 +1112,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
 
 **Pendientes de las paradas que siguen abiertos** (ninguno empezado):
 
-- Retirar `module.network` (Parada 9): VPC, subredes y endpoint sin uso. Cuesta $0 y al aplicarlo es un destroy.
+- ~~Retirar `module.network` (Parada 9)~~ **Hecho 2026-12-17** (PR-060, #215).
 - Sacar el bucket de datos del secreto (Parada 9): el extractor y el transformer leerían `PARTITIONED_BUCKET`, y el rol de Glue perdería el acceso al secreto. Después de un jueves verde, yo edito el secreto a mano.
 - Candado del state en el bucket (`use_lockfile`) y el state de bootstrap al bucket (Parada 10), con calma y sin deploys pendientes.
 - ~~Medir partition projection para silver de SL (Parada 6)~~ **Hecho 2026-12-09: no conviene** (1,5 % de particiones llenas; ver Parada 3). Queda la idea de que el transformer registre sus particiones.
@@ -1257,4 +1260,69 @@ Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada pas
 
 - [ ] **Sábado 2026-12-19 y martes 2026-12-22:** ver si llegan los pozos del 12-06 y el 12-09.
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
-- Pendientes de las paradas que siguen abiertos: retirar `module.network`, sacar el bucket de datos del secreto, `use_lockfile` y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML.
+- Pendientes de las paradas que siguen abiertos: ~~retirar `module.network`~~ (hecho, PR-060), sacar el bucket de datos del secreto, `use_lockfile` y el state de bootstrap al bucket. Después, preguntas de jurado y el puente a ML. La lista completa está en la revisión de pendientes de abajo.
+
+## Jueves 2026-12-17 (noche) — `module.network` retirado (PR-060)
+
+- **Por qué:** la VPC, las 3 subredes, las 2 tablas de rutas, las 3 asociaciones y el endpoint Gateway de S3 existían solo para SageMaker Studio, que PR-052 quitó el 2026-10-25. Costaban $0, pero había que explicarlos.
+- **Antes de borrar (solo lectura):** la VPC no tenía ENIs, solo el security group `default`, ni IGW ni NAT, y no quedaba ningún EFS de SageMaker (suele quedar uno cuando se borra un dominio y frena el borrado de la VPC). Ninguna Lambda ni conexión de Glue la usaba. Mi `terraform.tfvars` no fijaba ninguna de las 3 variables que se iban.
+- **El PR (#215):** quitó el módulo, sus 3 variables (`aws_availability_zone_a/b`, `enable_internet`), sus 3 hallazgos aceptados de checkov y la línea del `.tfvars.example`. README, el diagrama, `vpc-separation.md` y `DESIGN.md` dejaron de describir una VPC. Runbook: `docs/runbooks/PR-060-retire-network.md`.
+- **Deploy (lo hizo Claude cuando se lo pedí, el 2026-12-18 cerca de las 00:00 UTC):** `make deploy` pide `yes` de forma interactiva, así que se hizo en sus dos mitades:
+  1. `make tf-plan` desde `master`, que guarda el plan: **0/0/10**, todo `module.network.*`.
+  2. `terraform apply tfplan`: **0 added, 0 changed, 10 destroyed**, en unos 10 segundos. Primero las asociaciones, después subredes, tablas de rutas y el endpoint, y al final la VPC.
+  3. `make upload-glue`: los 3 artefactos salieron idénticos a la versión anterior (mismo ETag).
+- **Verificación:** `lottery-vpc-prod` ya no existe, el state no tiene `module.network` y `make tf-plan` da `No changes`.
+- **Lección:** un plan guardado (`terraform plan -out` y después `terraform apply tfplan`) es la misma confirmación que el `yes`, pero hecha leyendo: se aplica exactamente lo que se leyó, ni un recurso más.
+- [ ] **Falta ver:** la corrida de Uruguay de la noche del 2026-12-18 y la de Santa Lucía del 2026-12-24. No deberían cambiar en nada, porque nada corría dentro de la VPC.
+
+## Revisión de pendientes y hallazgos (2026-12-17)
+
+Repasé todos los pendientes y hallazgos anotados en estas notas, parada por parada.
+
+### Cerrados
+
+| Dónde | Pendiente o hallazgo | Cómo se cerró |
+|---|---|---|
+| Parada 3 | `processed/` muerto | PR-058 (#207), 2026-12-17 |
+| Parada 3 | Registros cripto huérfanos en Lake Formation | Limpiados el 2026-12-17 (5 grants y 2 registros, 0 y 0) |
+| Parada 3 | Medir *partition projection* para Santa Lucía | Medido el 2026-12-09: no conviene (1,5 % de particiones llenas) |
+| Parada 6 | El oro de Santa Lucía se publica tabla por tabla | PR-055 (#199 a #203), verificado el 2026-12-10 |
+| Parada 7 | Orden para Santa Lucía: oro, particiones, Glue | (1) hecho con PR-055; (2) descartado por la medición; (3) decidido dejar Glue Python Shell |
+| Parada 8 | Dashboard de Uruguay | UY-046 (#194), 2026-12-01 |
+| Parada 9 | Retirar `module.network` | PR-060 (#215), 2026-12-17 |
+| Parada 11 | El gate de Santa Lucía instala GX desde PyPI | PR-057 (#205), 2026-12-11 |
+| Parada 12 | Checks de Uruguay obligatorios | Ya lo eran (revisado el 2026-12-11) |
+| Parada 12 | Escanear los `.lock` en CI | PR-056 (#204); `deps audit` obligatorio desde el 2026-12-11 |
+| Mapa (guía) | 4 crawlers en vez de 2 | Eran los de `processed/`; PR-058 los retiró |
+| Seguridad | Rotar el token de scrape.do | 2026-11-26, verificado con la corrida del 2026-12-03 |
+| HashiCorp | Lockfile en solo lectura (PR-059) | #211; la fila del tracker pasó a `merged` en #214 |
+| Uruguay | Pozos del 5 de Oro sin publicar | Decidido el 2026-12-17: aceptar; 2933 a 2935 quedan con `draw_number_inferred` |
+
+### Siguen abiertos
+
+| Dónde | Pendiente | Estado y lo que haría falta |
+|---|---|---|
+| Parada 9 | Sacar el bucket de datos del secreto | No empezado. PR de código + Terraform, un jueves verde y después yo borro a mano las 2 claves del JSON. El rol de Glue del transformer pierde de paso el acceso al token |
+| Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | No empezado. Es un cambio de configuración: no hace falta subir la CLI (ya es 1.15.7), así que el congelamiento de HashiCorp no lo frena. Hoy el warning de `dynamodb_table` sale en cada plan |
+| Parada 10 (b) | State de bootstrap al bucket | No empezado. Va después de (a) |
+| Parada 3 (rareza) | El bucket de resultados de Athena está registrado en Lake Formation | **Revisado hoy (solo lectura):** lo registraron a mano el 2026-06-08, antes del refactor, con el rol `glue-crawler-role` y sin modo híbrido. No tiene grants, no está en Terraform y ninguna tabla de ningún catálogo apunta ahí. No hace nada, pero hay que explicarlo. Arreglo: quitar el registro, con un runbook chico como el de PR-058 |
+| Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
+| Parada 13 | Comparar la estimación de costos con Cost Explorer | No empezado. Es solo lectura y se puede hacer cualquier día |
+| Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. Conviene después de sacar el bucket del secreto |
+| PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
+| Uruguay | Pozos del 12-06 y el 12-09 | Esperar hasta el 12-19 y el 12-22; si no llegan, quedan inferidos |
+| Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
+
+### Para después (ya decidido)
+
+- **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
+- **Después de ML:** el manifiesto de Santa Lucía, y que el transformer registre sus particiones en vez de los crawlers.
+- **Después de mi README:** preguntas de jurado y el puente a ML.
+
+### Orden propuesto para lo abierto
+
+1. **`use_lockfile` (Parada 10a), en dos applies.** Es lo único que deja un warning en cada plan, y no toca datos ni corridas.
+2. **Sacar el bucket del secreto (Parada 9).** Necesita un jueves verde en el medio.
+3. **Quitar el registro de Lake Formation del bucket de resultados de Athena.** Runbook chico, sin Terraform.
+4. **State de bootstrap al bucket (Parada 10b)**, después de (1).
+5. **Cost Explorer**, cuando quiera: es solo lectura.

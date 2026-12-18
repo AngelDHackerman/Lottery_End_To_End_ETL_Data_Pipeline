@@ -95,3 +95,20 @@ be green and look like the ones before: nothing in them ran inside the VPC.
   and the plan shows only what is left.
 - **A VPC is needed again** (for example SageMaker in the ML phase). Do not revert this PR:
   design the network for what needs it, in its own PR. `roadmap-ml.md` does not use one today.
+
+## 6. Outcome (2026-12-18, ~00:00 UTC)
+
+| Predicted | Seen |
+|---|---|
+| §2: no ENI, only the `default` security group, no IGW, NAT or EFS | yes, re-checked right before the apply: 0 ENIs, `default` only |
+| plan `0 to add, 0 to change, 10 to destroy`, all `module.network.*` | yes, from `master` after the merge, with no build churn |
+| the apply destroys the 10 | **0 added, 0 changed, 10 destroyed** in about 10 seconds: associations first, then subnets, route tables and the endpoint, the VPC last |
+| `upload-glue` re-uploads identical artifacts | yes: each new version has the same ETag as the one before and as the local md5 |
+| §4: no VPC, nothing in the state, `No changes` | yes, all three |
+
+`make deploy` asks for `yes` interactively, so it ran as its two halves: `make tf-plan` (which
+saves `terraform/tfplan`), reading the plan, then `terraform apply tfplan` and `make upload-glue`.
+A saved plan applies only what was read, so this is the same deploy with the confirmation done
+by reading.
+
+Still to see: the next scheduled run of each country.
