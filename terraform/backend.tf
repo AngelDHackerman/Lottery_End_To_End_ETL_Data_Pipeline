@@ -1,10 +1,11 @@
 # Remote state backend for the MAIN Terraform stack (terraform/).
 #
-# This stack shares the SAME state bucket + lock table as the legacy stack
-# (terraform-lottery/Prod) created by the bootstrap in PR-003, but uses a
-# DIFFERENT key so their states never collide:
+# The state bucket and lock table come from the bootstrap stack (PR-003). Each
+# stack has its own key, so their states never collide:
 #   - main stack (this one): main/terraform.tfstate
-#   - legacy stack:          legacy/terraform.tfstate
+#   - Uruguay stack:         uy/terraform.tfstate
+#   - bootstrap stack:       bootstrap/terraform.tfstate (PR-064)
+# (The old legacy/terraform.tfstate was backed up and deleted in PR-065.)
 #
 # `key`, `dynamodb_table`, and `encrypt` are baked in here so they can't be set
 # wrong. `bucket` and `region` are environment-specific and are supplied at init

@@ -14,5 +14,6 @@ region         = "us-east-1"
 dynamodb_table = "loteria-tf-locks"                  # bootstrap output: lock_table_name
 encrypt        = true
 
-# Note: the legacy stack (terraform-lottery/Prod, migrated in PR-004) uses the
-# SAME bucket + lock table but a different key: "legacy/terraform.tfstate".
+# Note: the Uruguay and bootstrap stacks use the SAME bucket with their own keys
+# ("uy/terraform.tfstate", "bootstrap/terraform.tfstate"). The old
+# "legacy/terraform.tfstate" was backed up and deleted in PR-065.
