@@ -26,7 +26,6 @@ import pandas as pd
 from awsglue.utils import getResolvedOptions
 
 from loteria.common import quarantine
-from loteria.common.aws_secrets import get_secrets
 from loteria.common.lineage import (
     INGESTED_AT,
     PARSER_VERSION,
@@ -57,11 +56,10 @@ logger = logging.getLogger(__name__)
 # -----------------------
 # Config
 # -----------------------
-buckets = get_secrets()
-# The FALLBACK bucket for main() only. transform() never reads this: it reads and writes the
-# `bucket_name` it is given (PR-048 — it used to write here, so any caller passing a
-# different bucket read from one and wrote Silver into the other, with no error).
-partitioned_bucket = buckets["partitioned"]
+# PR-062: no bucket here. The bucket arrives as the --PARTITIONED_BUCKET job argument and
+# travels as `bucket_name` (PR-048). There used to be a module-level fallback read from
+# Secrets Manager at import, which is the only reason this job's role could read the secret
+# that also holds the scrape.do token.
 
 SILVER_PREFIX_DEFAULT = "silver/"  # The new Source of Truth for clean Parquet
 SILVER_SORTEOS_PREFIX = f"{SILVER_PREFIX_DEFAULT}sorteos/"
@@ -462,11 +460,14 @@ def main() -> None:
         ],
     )
 
-    # The job argument wins; an empty one falls back to the secret rather than pointing the
-    # job at a bucket named "". Resolved into a local (PR-048): main() used to overwrite the
-    # module global, which was the only thing keeping transform()'s write in the same
-    # bucket as its read.
-    bucket = args.get("PARTITIONED_BUCKET") or partitioned_bucket
+    # PR-062: the job argument is the only source. An empty one is an error rather than a
+    # job pointed at a bucket named "" (it used to fall back to the secret).
+    bucket = args["PARTITIONED_BUCKET"]
+    if not bucket:
+        raise ValueError(
+            "--PARTITIONED_BUCKET is empty. terraform/modules/etl-glue sets it in the job's "
+            "default_arguments."
+        )
 
     raw_prefix = args["RAW_PREFIX"]
 

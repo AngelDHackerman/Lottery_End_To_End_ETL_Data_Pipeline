@@ -11,9 +11,10 @@ Two things broke the pipeline on 2026-08-20, and both were invisible to the exis
    unrelated rows behind, so the old positional selector kept "working" and would have
    written prize-less files. Nothing failed — that is what makes it dangerous.
 
-``scraping.py`` calls ``get_secrets()`` at MODULE scope, so importing it normally reaches
-Secrets Manager. ``scraping_module`` below patches that away and imports under the patch,
-which is the same trick ``tests/conftest.py`` uses for the ``awsglue`` stub.
+``scraping.py`` calls ``get_scrape_do_token()`` at MODULE scope, so importing it normally
+reaches Secrets Manager, and it reads ``PARTITIONED_BUCKET`` from the environment there too
+(PR-062). ``scraping_module`` below patches the first, sets the second and imports under
+both, which is the same trick ``tests/conftest.py`` uses for the ``awsglue`` stub.
 """
 
 from __future__ import annotations
@@ -32,10 +33,8 @@ from bs4 import BeautifulSoup  # noqa: E402
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "sorteo_page_2026_08.html"
 
-FAKE_SECRETS = {
-    "partitioned": "test-partitioned-bucket",
-    "scrape_do_token": "test-token-123",
-}
+FAKE_BUCKET = "test-partitioned-bucket"
+FAKE_TOKEN = "test-token-123"
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +47,10 @@ def scraping_module():
     """
     sys.modules.pop("loteria.extractor.scraping", None)
 
-    with patch("loteria.common.aws_secrets.get_secrets", return_value=FAKE_SECRETS):
+    with (
+        patch.dict(os.environ, {"PARTITIONED_BUCKET": FAKE_BUCKET}),
+        patch("loteria.common.aws_secrets.get_scrape_do_token", return_value=FAKE_TOKEN),
+    ):
         module = importlib.import_module("loteria.extractor.scraping")
 
     yield module
@@ -64,6 +66,39 @@ def sorteo_soup() -> BeautifulSoup:
 # ==========================================================================================
 # The proxy profile
 # ==========================================================================================
+class TestTheBucketComesFromTheEnvironment:
+    """PR-062: the extractor reads its bucket from ``PARTITIONED_BUCKET`` (Terraform sets it on
+    the Lambda), no longer from Secrets Manager."""
+
+    def _import(self, env):
+        sys.modules.pop("loteria.extractor.scraping", None)
+        try:
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch("loteria.common.aws_secrets.get_scrape_do_token", return_value=FAKE_TOKEN),
+            ):
+                return importlib.import_module("loteria.extractor.scraping")
+        finally:
+            sys.modules.pop("loteria.extractor.scraping", None)
+
+    def test_it_uses_the_env_var(self):
+        module = self._import({"PARTITIONED_BUCKET": "some-bucket"})
+        assert module.partitioned_bucket == "some-bucket"
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_an_unset_or_empty_bucket_fails_the_import(self, value, monkeypatch):
+        """Failing at import makes the Lambda error at init, before any request to the proxy,
+        instead of writing raw files to a bucket named ""."""
+        if value is None:
+            monkeypatch.delenv("PARTITIONED_BUCKET", raising=False)
+            env = {}
+        else:
+            env = {"PARTITIONED_BUCKET": value}
+
+        with pytest.raises(RuntimeError, match="PARTITIONED_BUCKET"):
+            self._import(env)
+
+
 class TestBuildProxyUrl:
     """All three Cloudflare-bypass parameters must be on every request.
 
@@ -94,9 +129,9 @@ class TestBuildProxyUrl:
         either default. Imported fresh here because the module reads its environment once,
         at import time.
         """
-        with patch.dict(os.environ, {"SCRAPE_RENDER": "true"}):
+        with patch.dict(os.environ, {"SCRAPE_RENDER": "true", "PARTITIONED_BUCKET": FAKE_BUCKET}):
             sys.modules.pop("loteria.extractor.scraping", None)
-            with patch("loteria.common.aws_secrets.get_secrets", return_value=FAKE_SECRETS):
+            with patch("loteria.common.aws_secrets.get_scrape_do_token", return_value=FAKE_TOKEN):
                 module = importlib.import_module("loteria.extractor.scraping")
             try:
                 assert "render=true" in module.build_proxy_url("https://loteria.org.gt/x")
@@ -210,7 +245,7 @@ def _raised_by(scraping_module, exc: Exception) -> BaseException:
 
 
 class TestTheTokenNeverLeavesInAnError:
-    TOKEN = FAKE_SECRETS["scrape_do_token"]
+    TOKEN = FAKE_TOKEN
 
     def test_a_real_connection_error_is_scrubbed(self, scraping_module):
         """Through the real requests stack, so the test breaks if its message format moves.

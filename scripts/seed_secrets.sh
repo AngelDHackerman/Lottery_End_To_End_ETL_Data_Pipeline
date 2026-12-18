@@ -2,25 +2,20 @@
 # Creates the pipeline's one secret in Secrets Manager (PR-039, `make secrets`).
 #
 # The secret must exist BEFORE the first `make deploy`: terraform/modules/iam looks it up
-# by name (`data "aws_secretsmanager_secret"`) to scope the Lambda and Glue grants to its
+# by name (`data "aws_secretsmanager_secret"`) to scope the extractor Lambda's grant to its
 # ARN, so a plan in an account without it fails at that lookup.
 #
-# Its shape is whatever src/loteria/common/aws_secrets.py:get_secrets() reads — two keys,
-# nothing else:
+# Its shape is whatever src/loteria/common/aws_secrets.py:get_scrape_do_token() reads — one
+# key, nothing else:
 #
-#   s3_bucket_partitioned_data_storage_prod_arn   the partitioned bucket (the lake)
-#   scrape_do_token                               the scrape.do API token
+#   scrape_do_token   the scrape.do API token
 #
-# PR-041.2 dropped the third, `s3_bucket_simple_data_storage_prod_arn`. A fresh account
-# gets a secret without it; the LIVE prod payload still carries it, because Terraform does
-# not own a secret's contents and removing it there is a manual owner edit — filed in
-# docs/runbooks/PR-041-retire-simple-bucket.md. get_secrets() ignores the extra key either
-# way, so the two shapes are interchangeable to the code.
-#
-# The bucket key is named *_arn and is stored as an ARN, to match the secret that runs in
-# prod today. get_secrets() also accepts a bare bucket name (see _bucket_name). Terraform
-# creates the bucket; the default below is the name module.storage gives it, so this can
-# run before it exists.
+# PR-062 dropped the bucket key (`s3_bucket_partitioned_data_storage_prod_arn`), as PR-041.2
+# had dropped the simple bucket's: a bucket name is not a secret, and Terraform passes it to
+# every component as PARTITIONED_BUCKET. The LIVE prod payload may still carry both old keys
+# until the owner removes them by hand (docs/runbooks/PR-062-bucket-out-of-secret.md);
+# get_scrape_do_token() ignores any extra key, so the two shapes are interchangeable to the
+# code.
 #
 # ⚠️ CREATE-ONLY. If a secret with this name already exists the script stops and changes
 # nothing — `make secrets` must never be the way the prod token gets overwritten. To
@@ -33,12 +28,10 @@
 # Inputs, all optional (each is prompted for when unset; .envrc.example sets the first two):
 #   LOTERIA_SECRET_NAME   default lottery_secret_prod_2 (must match TF_VAR_lottery_secret_name)
 #   SCRAPE_DO_TOKEN       read silently when unset, so it never lands in shell history
-#   ENVIRONMENT           default prod — the suffix module.storage puts on bucket names
 #   AWS_REGION            default us-east-1
 set -euo pipefail
 
 SECRET_NAME="${LOTERIA_SECRET_NAME:-lottery_secret_prod_2}"
-ENVIRONMENT="${ENVIRONMENT:-prod}"
 REGION="${AWS_REGION:-us-east-1}"
 
 # Only ResourceNotFoundException means "go ahead". Any other failure (expired credentials,
@@ -54,9 +47,6 @@ elif [[ "$err" != *ResourceNotFoundException* ]]; then
   exit 1
 fi
 
-read -rp "Partitioned bucket name [lottery-partitioned-storage-${ENVIRONMENT}]: " partitioned
-partitioned="${partitioned:-lottery-partitioned-storage-${ENVIRONMENT}}"
-
 token="${SCRAPE_DO_TOKEN:-}"
 if [[ -z "$token" ]]; then
   read -rsp "scrape.do token (hidden): " token
@@ -68,14 +58,11 @@ if [[ -z "$token" ]]; then
 fi
 
 # json.dumps, not string interpolation: a token with a quote or backslash in it must not
-# produce a secret that get_secrets() then fails to parse inside the Lambda.
+# produce a secret that get_scrape_do_token() then fails to parse inside the Lambda.
 payload="$(
-  PARTITIONED="$partitioned" TOKEN="$token" python3 -c '
+  TOKEN="$token" python3 -c '
 import json, os
-print(json.dumps({
-    "s3_bucket_partitioned_data_storage_prod_arn": "arn:aws:s3:::" + os.environ["PARTITIONED"],
-    "scrape_do_token": os.environ["TOKEN"],
-}))'
+print(json.dumps({"scrape_do_token": os.environ["TOKEN"]}))'
 )"
 
 # --secret-string reads from a file:// path rather than the command line, so the token is
@@ -86,7 +73,7 @@ printf '%s' "$payload" >"$tmp"
 
 aws secretsmanager create-secret \
   --name "$SECRET_NAME" \
-  --description "Loteria pipeline: lake bucket ARN + scrape.do token (read by loteria.common.aws_secrets)" \
+  --description "Loteria pipeline: scrape.do token (read by loteria.common.aws_secrets)" \
   --secret-string "file://$tmp" \
   --region "$REGION" \
   --query ARN --output text

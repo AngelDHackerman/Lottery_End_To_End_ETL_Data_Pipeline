@@ -86,12 +86,9 @@ resource "aws_glue_job" "lottery_transform" {
     # addressed was the flat copies in the simple bucket. Nothing consumes any of them now;
     # getResolvedOptions only reads the names the job asks for, so removing them here and
     # uploading the new zip can happen in either order.
-    # PR-017: pass the secret name so the code isn't pinned to a hard-coded default.
-    # Glue delivers job arguments on the command line (sys.argv), NOT as env vars, so the
-    # zipapp entry point (scripts/glue_zip_main.py) copies this into os.environ as
-    # LOTERIA_SECRET_NAME before importing the transformer, which is where
-    # loteria.common.aws_secrets.get_secrets() reads it.
-    "--LOTERIA_SECRET_NAME" = var.secret_name
+    # PR-062 removed --LOTERIA_SECRET_NAME (PR-017). The transformer read the data bucket
+    # from Secrets Manager at import, as a fallback for --PARTITIONED_BUCKET; now that
+    # argument is the only source and the job's role has no secretsmanager grant.
 
   }
 

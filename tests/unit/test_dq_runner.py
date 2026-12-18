@@ -58,19 +58,15 @@ def s3():
 
 
 @pytest.fixture
-def transformer(monkeypatch):
-    """The real transformer, with its import-time Secrets Manager call neutralised.
+def transformer():
+    """The real transformer, freshly imported.
 
-    Same approach as PR-030's ``tests/unit/test_transformer.py``; see that module for why
-    the module has to be evicted from ``sys.modules`` first.
+    Evicted from ``sys.modules`` first so another test's copy cannot be reused. Since PR-062
+    the import makes no AWS call: the transformer no longer reads Secrets Manager.
     """
-    import loteria.common.aws_secrets as aws_secrets
-
-    monkeypatch.setattr(aws_secrets, "get_secrets", lambda: {"partitioned": PARTITIONED})
     sys.modules.pop("loteria.transformer.transformer", None)
 
     module = importlib.import_module("loteria.transformer.transformer")
-    monkeypatch.setattr(module, "partitioned_bucket", PARTITIONED)
 
     yield module
 

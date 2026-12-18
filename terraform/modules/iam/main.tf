@@ -6,7 +6,8 @@
 #
 # PR-009 also TIGHTENS three previously-wildcarded grants (applied in-place after import,
 # NOT a no-op — see runbook):
-#   - lambda + glue secretsmanager access  -> the single lottery secret ARN
+#   - lambda + glue secretsmanager access  -> the single lottery secret ARN (glue's grant
+#     removed in PR-062: only the extractor Lambda reads the secret now)
 #   - Step Function glue:* job actions      -> the specific transform job ARN
 #   - Step Function glue:* crawler actions  -> the two silver crawler ARNs
 # The personal IAM-user athena grants are gated behind var.personal_iam_users (default
@@ -271,12 +272,10 @@ data "aws_iam_policy_document" "glue_job_policy" {
     ]
   }
 
-  statement {
-    sid       = "AllowSecretsManager"
-    effect    = "Allow"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [data.aws_secretsmanager_secret.lottery.arn] # PR-009: narrowed from "*"
-  }
+  # PR-062 removed AllowSecretsManager (secretsmanager:GetSecretValue on the lottery
+  # secret). The transformer only ever read the data bucket's name from it, and the secret
+  # also holds the scrape.do token, which this job never needed. The bucket now comes only
+  # from the --PARTITIONED_BUCKET job argument.
 
   statement {
     sid    = "AllowGlueToAccessScriptZip"

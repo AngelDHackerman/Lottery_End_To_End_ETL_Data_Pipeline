@@ -25,16 +25,14 @@ TOKEN = "test-token"
 def handler(monkeypatch):
     """Import the handler with the import chain's Secrets Manager call neutralised.
 
-    ``lambda_handler`` imports ``scraping``, which reads its buckets and token at import
-    time — so the patch has to be in place before either module is loaded.
+    ``lambda_handler`` imports ``scraping``, which reads its bucket (from the environment,
+    PR-062) and its token at import time — so both have to be in place before either module
+    is loaded.
     """
     import loteria.common.aws_secrets as aws_secrets
 
-    monkeypatch.setattr(
-        aws_secrets,
-        "get_secrets",
-        lambda: {"partitioned": PARTITIONED, "scrape_do_token": TOKEN},
-    )
+    monkeypatch.setattr(aws_secrets, "get_scrape_do_token", lambda: TOKEN)
+    monkeypatch.setenv("PARTITIONED_BUCKET", PARTITIONED)
     sys.modules.pop("loteria.extractor.scraping", None)
     sys.modules.pop("loteria.extractor.lambda_handler", None)
 
