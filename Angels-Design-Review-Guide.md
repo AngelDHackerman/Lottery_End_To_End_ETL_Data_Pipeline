@@ -123,9 +123,10 @@ después con Uruguay; las paradas 9 a 13 son transversales.
 - [ ] Abre [`layouts/diagram.html`](layouts/diagram.html) y
   [`layouts/diagram-uruguay.html`](layouts/diagram-uruguay.html) en el navegador y compáralos con
   la tabla.
-- [ ] Hallazgo para investigar: `aws glue get-crawlers` muestra 4 crawlers, no 2. ¿Qué son
-  `lottery-premios-crawler` y `lottery-sorteos-crawler`, y por qué siguen ahí? (Pista: busca
-  `processed/` en [`roadmap.md`](roadmap.md) y en la memoria del refactor.)
+- [x] Hallazgo para investigar: `aws glue get-crawlers` mostraba 4 crawlers, no 2. ¿Qué eran
+  `lottery-premios-crawler` y `lottery-sorteos-crawler`, y por qué seguían ahí? (Pista: busca
+  `processed/` en [`roadmap.md`](roadmap.md) y en la memoria del refactor.) **Resuelto el
+  2026-12-17:** eran los crawlers de `processed/`, y PR-058 los retiró. Hoy hay 2.
 
 ---
 
@@ -552,8 +553,8 @@ cuenta compartida está aislada por nombres y permisos.
   logs), PR-052 (se quitó SageMaker con `FullAccess`), PR-053 (Actions fijadas por SHA) y PR-054
   (el bucket de código).
 - [ ] Explica por qué el pipeline corre fuera de la VPC
-  ([`vpc-separation.md`](vpc-separation.md)) y por qué el módulo `network` sigue existiendo con
-  el NAT apagado.
+  ([`vpc-separation.md`](vpc-separation.md), histórico) y por qué el módulo `network` existió
+  hasta PR-060 (2026-12-17), con el NAT apagado y sin consumidores.
 - [ ] Busca secretos en el repo: `git grep -n "token=" -- src/` y los hooks de bandit y Trivy del
   CI (parada 12).
 
@@ -572,7 +573,7 @@ estados separados. El estado vive en S3 con lock en DynamoDB, y lo que existía 
 no se recreó.
 
 - [ ] Lee [`terraform/main.tf`](terraform/main.tf) y recorre los módulos de
-  [`terraform/modules/`](terraform/modules/): `storage`, `network`, `iam`, `etl-lambda`,
+  [`terraform/modules/`](terraform/modules/): `storage`, `iam`, `etl-lambda`,
   `etl-glue`, `catalog`, `orchestration`, `lake-formation` y `observability`.
 - [ ] Lee [`terraform/uy/backend.tf`](terraform/uy/backend.tf). Explica por qué nunca se
   inicializa con `../backend.hcl`: ese archivo fija `key = main/...`, pisa la key del stack y el
@@ -688,9 +689,9 @@ pipelines. Es una estimación con precios públicos, no una factura. Casi todo e
 - [ ] Mide Athena: en una consulta de oro, los bytes escaneados frente al mínimo de 10 MiB.
 - [ ] scrape.do: unos 175 de los 1.000 créditos del plan mensual, entre la corrida semanal y el
   canario. Compruébalo en su panel.
-- [ ] El NAT costaría unos $32 al mes. Comprueba que `enable_internet` vale `false`: es el
-  default en [`terraform/variables.tf`](terraform/variables.tf) y `terraform.tfvars` no lo
-  cambia.
+- [ ] El NAT costaría unos $32 al mes. Comprueba que no existe ninguna VPC del proyecto:
+  `aws ec2 describe-vpcs` muestra solo la VPC por defecto de la cuenta (PR-060 retiró
+  `lottery-vpc-prod` y la variable `enable_internet`).
 
 **Preguntas de jurado**
 
