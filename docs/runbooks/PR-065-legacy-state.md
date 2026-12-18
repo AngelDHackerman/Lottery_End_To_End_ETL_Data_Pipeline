@@ -125,3 +125,14 @@ stack reads its own key as before.
   the backup. To put the latest one back in S3 as a single version:
   `aws s3 cp ~/backups/loteria-legacy-state-2026-12-18/versions/<last file> s3://$B/legacy/terraform.tfstate`.
   No stack would use it.
+
+## 7. Outcome (2026-12-18, 18:48 UTC)
+
+| Predicted | Seen |
+|---|---|
+| §2: 67 versions backed up, size and MD5 matching S3 | yes, in `~/backups/loteria-legacy-state-2026-12-18/` with `MANIFEST.tsv` |
+| §3: `bootstrap 4`, `legacy 67`, `main 122`, `uy 25`; latest legacy version with 0 managed resources | yes; and right before the step, the live listing matched the backup's (version IDs and ETags), with no delete markers |
+| §4: 67 deleted, no errors | `deleted: 67`, `errors: null` |
+| §5: nothing under `legacy/`; the other prefixes unchanged | 0 versions and 0 markers; `bootstrap 4`, `main 122`, `uy 25`. `terraform state list` on the main stack still reads its 104 resources |
+
+Run by Claude at the owner's request.

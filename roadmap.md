@@ -4460,6 +4460,12 @@ stack; PR-015's runbook left removing the object as optional. Nothing has writte
 > - The step deletes by version ID from the backup's own listing (an `aws s3 rm` would only add
 >   a delete marker), so exactly what was backed up goes, and nothing else.
 
+> **PR-065 done (2026-12-18, 18:48 UTC).** #224 merged with CI green. Right before the step the
+> live listing matched the backup's (67 version IDs and ETags, no delete markers). One
+> `delete-objects`: **67 deleted, no errors**. After: `legacy/` has 0 versions and 0 markers;
+> `bootstrap/` 4, `main/` 122 and `uy/` 25, as before; the main stack's state still reads (104
+> resources). The state bucket now holds only the three live states.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4574,4 +4580,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
 | 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | **merged + done** (2026-12-18): deregistered; both workgroups still read Silver and write their results | [PR #220](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/220) |
 | 064 | **The bootstrap stack keeps its state in the bucket it created** — key `bootstrap/terraform.tfstate`, S3 lock only; until now a local file on one laptop. Nothing changes in AWS but one new object | **merged + done** (2026-12-18): migrated; same 5 resources and IDs, `make bootstrap` `No changes` with the S3 lock | [PR #222](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/222) |
-| 065 | **The legacy state leaves the state bucket** — `legacy/terraform.tfstate`, the state PR-004 rebuilt for `terraform-lottery/Prod`, emptied by PR-005 to PR-015 (latest version: 0 managed resources, no secrets in any of its 67 versions) and unwritten since 2026-07-13. Backed up locally, then every version deleted. Runbook only | in-progress (2026-12-18): runbook; backup done and verified | — |
+| 065 | **The legacy state leaves the state bucket** — `legacy/terraform.tfstate`, the state PR-004 rebuilt for `terraform-lottery/Prod`, emptied by PR-005 to PR-015 (latest version: 0 managed resources, no secrets in any of its 67 versions) and unwritten since 2026-07-13. Backed up locally, then every version deleted. Runbook only | **merged + done** (2026-12-18): 67 versions backed up and deleted; `legacy/` empty, the other three prefixes unchanged | [PR #224](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/224) |
