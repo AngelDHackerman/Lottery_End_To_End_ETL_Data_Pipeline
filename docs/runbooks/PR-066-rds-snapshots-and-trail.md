@@ -142,3 +142,14 @@ In Cost Explorer, `RDS:ChargedBackupUsage` stops from the next day: about $0.004
 - **A trail turns out to be wanted** (an audit trail for the account, say). Create a new one,
   in Terraform, with its own bucket in this account. Do not bring this one back: everything it
   delivered to is gone.
+
+## 7. Outcome (2026-12-19, 03:18 UTC)
+
+| Predicted | Seen |
+|---|---|
+| §3: both snapshots `available` and not shared; no instance or cluster; the trail stopped, its destinations gone | yes, checked again right before the step, plus no export task still running |
+| §4: each snapshot answers `deleted`; the trail call prints nothing | `lottery-db-dev-snapshot deleted`, `lottery-db-prod-snapshot deleted`, `delete-trail` succeeded |
+| §5: no manual snapshot and no trail left | both lists empty |
+
+Run by Claude at the owner's request. Still to see: `RDS:ChargedBackupUsage` gone from Cost
+Explorer from 2026-12-20, and the December bill once the month closes.
