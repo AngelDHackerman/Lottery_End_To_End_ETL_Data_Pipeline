@@ -4485,6 +4485,11 @@ logging, delivering to an S3 bucket, a log group and a role that were all delete
 > - The trail's logging was stopped at 20:01 UTC as a first step; the runbook deletes it and
 >   both snapshots.
 
+> **PR-066 done (2026-12-19, 03:18 UTC).** #227 merged with CI green. Right before the step:
+> both snapshots `available`, no RDS instance, no export task running, the trail stopped. Both
+> `delete-db-snapshot` calls answered `deleted` and `delete-trail` succeeded. After: no manual
+> snapshot and no trail in the account.
+
 # Open later (deferred decisions)
 
 These are deliberately *not* on the path to "hiring-manager-ready". Capture once, revisit later.
@@ -4600,4 +4605,4 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | **merged + done** (2026-12-18): deregistered; both workgroups still read Silver and write their results | [PR #220](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/220) |
 | 064 | **The bootstrap stack keeps its state in the bucket it created** — key `bootstrap/terraform.tfstate`, S3 lock only; until now a local file on one laptop. Nothing changes in AWS but one new object | **merged + done** (2026-12-18): migrated; same 5 resources and IDs, `make bootstrap` `No changes` with the S3 lock | [PR #222](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/222) |
 | 065 | **The legacy state leaves the state bucket** — `legacy/terraform.tfstate`, the state PR-004 rebuilt for `terraform-lottery/Prod`, emptied by PR-005 to PR-015 (latest version: 0 managed resources, no secrets in any of its 67 versions) and unwritten since 2026-07-13. Backed up locally, then every version deleted. Runbook only | **merged + done** (2026-12-18): 67 versions backed up and deleted; `legacy/` empty, the other three prefixes unchanged | [PR #224](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/224) |
-| 066 | **The legacy RDS snapshots and the old CloudTrail trail go** — two manual MySQL snapshots from 2025-06-09 (the only RDS charge left, ~$0.12/month) and the trail `lottery-cloudtrail-dev`, whose bucket, log group and role were all deleted in June 2025. Both outside Terraform. Exported first: neither snapshot has a user table | in-progress (2026-12-18): runbook; snapshots exported (no tables), temporary export resources removed; trail logging stopped | — |
+| 066 | **The legacy RDS snapshots and the old CloudTrail trail go** — two manual MySQL snapshots from 2025-06-09 (the only RDS charge left, ~$0.12/month) and the trail `lottery-cloudtrail-dev`, whose bucket, log group and role were all deleted in June 2025. Both outside Terraform. Exported first: neither snapshot has a user table | **merged + done** (2026-12-19): both snapshots and the trail deleted; no manual snapshot and no trail left | [PR #227](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/227) |
