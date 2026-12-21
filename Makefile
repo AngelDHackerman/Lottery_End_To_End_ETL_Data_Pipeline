@@ -3,7 +3,7 @@
 # Stubbed in PR-001, filled in by PR-039. Assumes an activated .venv (`pip install -e
 # '.[dev]'`) and the variables in .envrc.example. First deploy into an account, in order:
 #
-#   make bootstrap   remote state bucket + lock table (once per account)
+#   make bootstrap   remote state bucket, which also holds the locks (once per account)
 #   make secrets     the Secrets Manager secret the IAM module looks up by name
 #   make deploy      build, terraform apply, upload the Glue artifacts
 #

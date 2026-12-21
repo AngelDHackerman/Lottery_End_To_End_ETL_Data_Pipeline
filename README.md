@@ -44,7 +44,7 @@ You need an AWS account, Terraform, Python 3.12 and a [scrape.do](https://scrape
 
 ```bash
 python -m venv .venv && source .venv/bin/activate && pip install -e ".[dev,dq]"
-make bootstrap    # the remote Terraform state (S3 bucket + lock table)
+make bootstrap    # the remote Terraform state (S3 bucket, which also holds the locks)
 cp terraform/backend.hcl.example terraform/backend.hcl && cp terraform/terraform.tfvars.example terraform/terraform.tfvars
 make secrets      # the one secret: the bucket name and the scrape.do token
 make deploy       # build the artifacts, terraform apply, upload the Glue code

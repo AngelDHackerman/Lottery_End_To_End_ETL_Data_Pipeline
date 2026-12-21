@@ -9,8 +9,8 @@
 #
 # `bucket` and `region` come from backend.hcl (gitignored; copy backend.hcl.example), and
 # `make bootstrap` passes the key on the command line, last, so it always wins. The lock is
-# the S3 object only (`use_lockfile`): this stack is the one that owns the DynamoDB lock
-# table, so its backend does not depend on it.
+# the S3 object only (`use_lockfile`), like every stack since PR-061.2; the DynamoDB lock
+# table this stack used to own was deleted in PR-061.3.
 #
 # ⚠️ A FRESH ACCOUNT cannot init against a bucket that does not exist yet. See README.md,
 # "First run in a fresh account": apply once with this file set aside, then migrate.
