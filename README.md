@@ -253,10 +253,33 @@ prod, dbt on Athena, a forecasting feature, QuickSight as code, Iceberg for Silv
 transform off Glue Python Shell, and incremental Gold. For Uruguay: more games, more
 countries, and prize pools adjusted for inflation.
 
-**Next, and last: the ML phase,** planned in [`roadmap-ml.md`](./roadmap-ml.md) (in Spanish). It
+**Next: the ML phase,** planned in [`roadmap-ml.md`](./roadmap-ml.md) (in Spanish). It
 asks whether the draws can be told apart from chance, and looks for anomalies in the draws and
 around them (prize pools, sellers, prizes sold). It does not try to predict numbers. Uruguay
 goes first, with local statistics before any new infrastructure, then Amazon SageMaker.
+
+**After ML: the United States and Brazil (phase 3).** Once the first ML pieces run on the
+Santa Lucía and Uruguay data, the pipeline adds two countries: the United States (Powerball and
+Mega Millions) and Brazil (Mega-Sena). The point is not more data. It is the real test of the
+country-agnostic core in `src/sorteos/core/`: if adding a country forces a change to the core,
+the design failed (UL4 in [`roadmap-uruguay.md`](./roadmap-uruguay.md)).
+
+- **One adapter per country and game,** like `src/sorteos/uy/`: its own `site.yaml`, parsers
+  and fetch, silver and gold Lambdas. The HTTP client, the manifest, the bronze writer and the
+  data-quality helpers come from the core unchanged.
+- **The same silver model:** draws, draw numbers in long format, prizes, `game_rules` with
+  validity dates, and calendar events. A rule change (a bigger number pool, a new bonus ball)
+  is a new `game_rules` row, so the randomness tests never mix eras with different rules.
+- **Its own schedule and stack per country,** like `terraform/uy/`: an EventBridge Scheduler at
+  the local draw times, a Step Functions state machine, separate Terraform state and data
+  prefixes (`us/`, `br/`).
+- **The same rules for access and data:** official sources first, one request per second with
+  an identifiable User-Agent, a Great Expectations gate before gold, and no personal data.
+- **The risk to measure first:** some Brazilian results sources only answer to Brazilian IPs,
+  which would block a Lambda in `us-east-1`. The exploration checks this before any code, as
+  `docs/uruguay/FINDINGS.md` did for Uruguay.
+
+Argentina, Chile and Mexico stay deferred.
 
 ## Decisions
 
