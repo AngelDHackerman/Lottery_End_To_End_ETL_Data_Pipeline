@@ -979,14 +979,21 @@ flowchart TB
 
 ### Pendientes de la parada
 
-- **Analizar SSM Parameter Store frente a Secrets Manager, con pros y contras** (anotado el 2026-12-21). Desde PR-062 el secreto guarda solo el token de scrape.do, así que el cambio sería chico, pero antes quiero saber qué gano y qué pierdo. Lo que hay que comparar, con lo que ya sé (lo marcado "a comprobar" no está verificado):
-  - **Costo:** Secrets Manager cobra $0,40 al mes por secreto más $0,05 por cada 10.000 llamadas. Un parámetro `SecureString` del nivel estándar de SSM no cobra por guardarse, y con la llave administrada `aws/ssm` tampoco hay cargo de KMS. Son $4,80 al año, casi un 20 % de la factura de ~$2,10 al mes.
-  - **Rotación:** Secrets Manager rota con una Lambda; SSM no rota. Hoy no la uso: scrape.do no tiene API para rotar y el 2026-11-26 lo hice a mano.
-  - **Volver atrás:** en la rotación usé `AWSPREVIOUS` como respaldo. SSM guarda un historial de versiones con etiquetas (`--name <param>:<versión>`). A comprobar si alcanza para el mismo procedimiento.
-  - **Borrado:** Secrets Manager borra con una ventana de recuperación de 7 a 30 días. En SSM, `delete-parameter` es inmediato y no se puede deshacer.
-  - **Permisos:** el rol del extractor pasaría de `secretsmanager:GetSecretValue` a `ssm:GetParameter`. A comprobar si también necesita `kms:Decrypt` con la llave `aws/ssm`. Secrets Manager admite políticas de recurso y SSM estándar no; hoy no uso ninguna.
-  - **Qué toca el cambio:** `get_scrape_do_token()` y la política del rol del extractor (`terraform/modules/iam/main.tf`). El secreto en sí está fuera de Terraform: el módulo solo lo lee con un `data`. El parámetro nuevo sí podría declararse en Terraform, pero sin el valor, porque si no el token quedaría en el state. El baseline de checkov no tiene hallazgos del secreto; a comprobar si aparecen reglas nuevas para SSM. El canario de GitHub no cambia: usa su propio secreto de repositorio.
-  - **Para la charla:** es la pregunta "¿pagas por algo que no usas?". La respuesta puede ser que sí, a propósito (la ventana de recuperación vale los $0,40), o que no y migrar. Lo que importa es poder defender la decisión.
+- **SSM Parameter Store frente a Secrets Manager: decidido migrar a SSM, después de la corrida del 2026-12-24** (anotado el 2026-12-21, analizado y decidido el mismo día). Desde PR-062 el secreto guarda solo el token de scrape.do, así que el cambio es chico. Lo que comprobé:
+  - **Costo:** Secrets Manager cobra $0,40 al mes por secreto más $0,05 por cada 10.000 llamadas. Un parámetro `SecureString` del nivel estándar de SSM no cobra por guardarse ni por leerse (con el throughput estándar), y la llave administrada `aws/ssm` tampoco cobra. Son $4,80 al año, casi un 20 % de la factura de ~$2,10 al mes.
+  - **Rotación:** Secrets Manager rota con una Lambda; SSM no rota. No la uso: scrape.do no tiene API para rotar y el 2026-11-26 lo hice a mano.
+  - **Volver atrás:** SSM guarda hasta 100 versiones y se puede leer una vieja con `--name <param>:<versión>` o con una etiqueta. Lo que no tiene es `AWSPREVIOUS`: la Lambda siempre lee la última. Volver atrás es un paso más: leer la versión vieja y escribirla como una nueva.
+  - **Borrado:** Secrets Manager borra con una ventana de recuperación de 7 a 30 días (30 por defecto). En SSM el borrado es inmediato y se lleva todas las versiones: no se puede deshacer. Pesa poco aquí: el token se vuelve a copiar del panel de scrape.do en un minuto.
+  - **Permisos:** el rol del extractor pasa de `secretsmanager:GetSecretValue` a `ssm:GetParameter`. **No necesita `kms:Decrypt`** con la llave `aws/ssm`: hoy el rol tampoco tiene permisos de KMS y lee el secreto, porque la política de las llaves administradas por AWS deja descifrar a cualquiera de la cuenta que entre por el servicio. La documentación dice que hace falta `kms:Decrypt`, pero eso vale para una llave propia. `aws/ssm` todavía no existe en la cuenta: AWS la crea con el primer `SecureString`.
+  - **Checkov:** lo probé con un Terraform de ejemplo. Un parámetro de SSM da 1 hallazgo (`CKV_AWS_337`, no usa una llave KMS propia). El secreto declarado en Terraform daría 2 (`CKV_AWS_149`, sin llave propia, y `CKV2_AWS_57`, sin rotación). Hoy el baseline no tiene ninguno porque el secreto está fuera de Terraform.
+  - **Dos cosas que no sabía:** el provider fijado (5.100.0) ya trae atributos *write-only* (`value_wo` en SSM, `secret_string_wo` en Secrets Manager), que permiten declarar el valor en Terraform sin que quede en el state y sin romper el congelamiento de HashiCorp. Y la trampa: `data "aws_ssm_parameter"` descifra el valor por defecto y lo guarda en el state. Por eso el ARN del parámetro se arma a mano, como hoy con el secreto.
+  - **Decisión (2026-12-21):** migrar a SSM. El parámetro se crea a mano por la CLI sin mostrar el token, como en la rotación del 11-26, y Terraform solo arma el ARN para la política. Así no hace falta pasarle el token a ningún `plan`. Va **después de la corrida del 24-12**, para no cambiar el extractor justo antes de Nochebuena.
+  - **Plan:**
+    1. Crear el parámetro `SecureString` con la llave `aws/ssm`.
+    2. Un PR: `get_scrape_do_token()` lee de SSM, el rol del extractor recibe `ssm:GetParameter` sobre el parámetro, y una variable de entorno nueva con el nombre del parámetro. Desplegar y una corrida manual.
+    3. Después de un jueves en verde, borrar el secreto **con la ventana de 30 días**: así la ventana de Secrets Manager cubre el rollback de la migración misma.
+    4. Actualizar el runbook de rotación con el paso nuevo para volver atrás.
+  - **Para la charla:** "¿Pagas por algo que no usas? Pagaba: rotación, replicación entre regiones y políticas de recurso que no uso. La única ventaja real era la ventana de recuperación al borrar, y el token se recupera de scrape.do, así que tampoco me protegía de nada. Migré a SSM, y la ventana de Secrets Manager me cubrió el rollback de la migración."
 
 ## Las decisiones que tengo que poder defender (2026-12-06)
 
@@ -1322,7 +1329,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | ~~Notebooks que apuntan a buckets o prefijos que ya no existen~~ | **Hecho el 2026-12-21** (#230): borré los 3 que leían `processed/`. Nadie los usaba, y ML va a leer de oro. Quedan `EDA_premios` y `EDA_sorteos`, que leen CSV locales |
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
-| Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Pendiente (2026-12-21): analizar pros y contras antes de decidir.** Ver los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
+| Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Decidido (2026-12-21): migrar a SSM después de la corrida del 2026-12-24.** Análisis y plan en los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio es chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
 | Uruguay | Pozos del 12-06 y el 12-09 | **2026-12-21:** el del 12-06 se perdió (14 intentos). Al del 12-09 le quedan los intentos del 12-21 y el 12-22 |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
@@ -1546,6 +1553,7 @@ Lo revisé en el manifiesto de DynamoDB, solo leyendo:
 ### SSM frente a Secrets Manager (#232)
 
 - Quedó anotado como pendiente en la Parada 13: comparar pros y contras antes de decidir. El dato que más pesa: Secrets Manager tiene una ventana de recuperación de 7 a 30 días al borrar, y en SSM el borrado es inmediato.
+- **Analizado y decidido el mismo día:** migrar a SSM después de la corrida del 24-12. No hace falta `kms:Decrypt` con `aws/ssm`, SSM guarda 100 versiones (sin `AWSPREVIOUS`) y el borrado inmediato pesa poco porque el token se recupera de scrape.do. Todo en la Parada 13.
 
 ### El calendario de fin de año (Santa Lucía)
 
@@ -1567,6 +1575,8 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Debería traer el 3147; es la primera escritura en `raw/` por el camino de PR-062 y la tercera medición del arranque del job de calidad (para decidir si se baja `dq_timeout_minutes` de 60).
 - [ ] **Cerca del 2026-12-23:** ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`.
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
-- [ ] **Cuando quiera:** el análisis de SSM frente a Secrets Manager (Parada 13) y decidir el rango de proyección de Uruguay (2006–2040).
+- [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
+- [ ] **Después de la corrida del 24-12:** migrar el token a SSM (plan en la Parada 13).
+- [ ] **Cuando quiera:** decidir el rango de proyección de Uruguay (2006–2040).
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
