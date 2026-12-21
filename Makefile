@@ -66,6 +66,9 @@ tf-init: ## terraform init the main stack against backend.hcl (PR-039)
 	@test -f terraform/backend.hcl || { \
 	  echo "terraform/backend.hcl is missing — cp terraform/backend.hcl.example terraform/backend.hcl"; \
 	  exit 1; }
+	@! grep -qE '^[[:space:]]*dynamodb_table' terraform/backend.hcl || { \
+	  echo "terraform/backend.hcl still sets dynamodb_table: delete that line (the lock is in S3 since PR-061.2)"; \
+	  exit 1; }
 	cd terraform && terraform init -backend-config=backend.hcl -input=false -lockfile=readonly
 
 # `build` is a prerequisite, not a suggestion: filemd5/filebase64sha256 read the Lambda
@@ -409,6 +412,9 @@ uy-tf-init: ## terraform init the UY stack (terraform/uy/) against its own state
 	  exit 1; }
 	@! grep -q 'main/' terraform/uy/backend.hcl || { \
 	  echo "terraform/uy/backend.hcl names the main stack's state; remove its key line"; \
+	  exit 1; }
+	@! grep -qE '^[[:space:]]*dynamodb_table' terraform/uy/backend.hcl || { \
+	  echo "terraform/uy/backend.hcl sets dynamodb_table: delete that line (the lock is in S3 since PR-061.2)"; \
 	  exit 1; }
 	cd terraform/uy && terraform init -backend-config=backend.hcl \
 	  -backend-config=key=uy/terraform.tfstate -reconfigure -input=false -lockfile=readonly

@@ -8,11 +8,13 @@
 # `backend.hcl` is gitignored (environment-specific); this .example is the template.
 # The values come from `terraform output` in terraform/bootstrap/ (see its README).
 
-bucket         = "loteria-tf-state-<AWS_ACCOUNT_ID>" # bootstrap output: state_bucket_name
-key            = "main/terraform.tfstate"            # main stack state path (wired up in PR-006)
-region         = "us-east-1"
-dynamodb_table = "loteria-tf-locks"                  # bootstrap output: lock_table_name
-encrypt        = true
+bucket  = "loteria-tf-state-<AWS_ACCOUNT_ID>" # bootstrap output: state_bucket_name
+key     = "main/terraform.tfstate"            # main stack state path (wired up in PR-006)
+region  = "us-east-1"
+encrypt = true
+
+# No `dynamodb_table`: the lock is a .tflock object in the bucket (`use_lockfile` in
+# backend.tf, PR-061). `make tf-init` refuses a backend.hcl that still names the table.
 
 # Note: the Uruguay and bootstrap stacks use the SAME bucket with their own keys
 # ("uy/terraform.tfstate", "bootstrap/terraform.tfstate"). The old
