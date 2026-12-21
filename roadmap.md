@@ -4350,6 +4350,20 @@ lifecycle rule for the `.tflock` versions.
 > `dynamodb_table` warning stays until .2. Next: .2 after a week of plans with both locks
 > (around 2026-12-24).
 
+> **PR-061.2 (2026-12-21).** No AWS change. Runbook:
+> [`docs/runbooks/PR-061.2-s3-lock-only.md`](docs/runbooks/PR-061.2-s3-lock-only.md).
+>
+> - `dynamodb_table` leaves both `backend.tf` and `backend.hcl.example`; `make tf-init` and
+>   `make uy-tf-init` refuse a `backend.hcl` that still sets it (a `-backend-config` line would
+>   bring the DynamoDB lock back without a word, and fail every plan once .3 deletes the table).
+> - Three days early, at the owner's request: the main stack had already applied with both
+>   locks, Uruguay had planned with both, and no old `backend` block was left anywhere (no
+>   open PR, no worktree, CI never initialises a backend).
+> - Measured on the branch: `make tf-plan` and `make uy-tf-plan` both `No changes`, no
+>   `Deprecated Parameter` warning, each `.tflock` with a new version and delete marker.
+> - After the merge: edit the local `backend.hcl`, then one `init -reconfigure` in
+>   `terraform/`.
+
 ## PR-062 — The data bucket leaves the secret
 **Filed 2026-12-18, from the design review (Parada 9).**
 
@@ -4600,7 +4614,7 @@ Update as work lands. Statuses: `todo`, `in-progress`, `merged`, `blocked`, `dro
 | 058 | **The legacy `processed/` prefix is retired** — the pre-PR-012 Parquet copy (267 versions, every draw also in `silver/`) and what hung off it, all outside Terraform: 2 crawlers, 2 Glue tables with their Lake Formation grants, 3 Lake Formation locations with 5 grants. Runbook only, every step by hand | **merged + done** (2026-12-17): §3 checks clean (267 versions / 0 markers, nothing only in `processed/`, no view reads the tables); §4a–c by the admin user, each ending at 0; §4d by root, 0 versions and 0 markers left; Athena still reads Silver, `terraform plan` `No changes`. Same day, the 2 orphan Lake Formation locations of the retired crypto project and their 5 grants removed | [PR #207](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/207) |
 | 059 | **Terraform installs only the providers the lock names** — every `init` (CI and Makefile) runs with `-lockfile=readonly`, so a provider missing from or not matching the committed lock fails instead of rewriting it. Prompted by the December 2026 HashiCorp CI breach (release-signing credentials stolen) | **merged** (2026-12-13): no AWS change; no Terraform CLI or provider upgrade until HashiCorp says the signing keys are rotated | [PR #211](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/211) |
 | 060 | **The unused `network` module is retired** — the VPC, subnets, route tables and S3 endpoint that only SageMaker Studio used (removed in PR-052). $0 today, but infrastructure with no consumer. Plan `0/0/10` | **merged + applied** (2026-12-18): applied `0/0/10` from a saved plan, the VPC is gone, plan afterwards `No changes`. Still to see: the next run of each country | [PR #215](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/215) |
-| 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-18): .1 merged, both stacks take both locks, plans `No changes`; .2 around 2026-12-24 | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) |
+| 061 | **The state lock moves from DynamoDB into the state bucket** — `dynamodb_table` is deprecated since Terraform 1.11; `use_lockfile` locks with a `.tflock` object next to the state. Three PRs: .1 both locks, .2 S3 only, .3 the table leaves bootstrap | in-progress (2026-12-21): .1 merged, both stacks took both locks; .2 opened (S3 lock only, branch plans `No changes`); .3 retires the table | [PR #217](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/217) · [PR #231](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/231) |
 | 062 | **The data bucket leaves the secret** — the extractor and the transformer read the bucket from `PARTITIONED_BUCKET` only; the transformer's role loses `secretsmanager:GetSecretValue`, so only the extractor can read the token. The owner trims the secret by hand after a green Thursday | **merged + applied + verified** (2026-12-18): applied `0/4/0`; manual run green with the bucket from the environment; the secret now holds only the token | [PR #218](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/218) |
 | 063 | **The Athena results bucket leaves Lake Formation** — a leftover registration from the legacy stack, outside Terraform, with a role Lake Formation cannot assume, no grants and no tables. One `deregister-resource` | **merged + done** (2026-12-18): deregistered; both workgroups still read Silver and write their results | [PR #220](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/220) |
 | 064 | **The bootstrap stack keeps its state in the bucket it created** — key `bootstrap/terraform.tfstate`, S3 lock only; until now a local file on one laptop. Nothing changes in AWS but one new object | **merged + done** (2026-12-18): migrated; same 5 resources and IDs, `make bootstrap` `No changes` with the S3 lock | [PR #222](https://github.com/AngelDHackerman/Lottery_End_To_End_ETL_Data_Pipeline/pull/222) |
