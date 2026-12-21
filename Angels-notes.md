@@ -1482,7 +1482,13 @@ Uso diciembre porque es el primer mes con solo este proyecto en la cuenta: antes
   - Athena hace un LIST por cada prefijo proyectado, aunque esté vacío (2027 a 2040 lo están).
   - Las 6 consultas del oro leen 8 tablas entre todas, así que son unos 740 LIST por noche solo para empezar.
   - A eso se suma lo que escriben los CTAS y lo que lista el job de GX.
-- **No está medido:** medirlo costaría casi lo mismo que el gasto (métricas de requests o eventos de datos de CloudTrail por un día). Achicar el rango a 2027 ahorraría unos $0,10 al mes, a cambio de subirlo cada año. Propuesta de Claude: dejarlo así (falta que lo decida).
+- **No está medido:** medirlo costaría casi lo mismo que el gasto (métricas de requests o eventos de datos de CloudTrail por un día). Achicar el rango a 2027 ahorraría unos $0,10 al mes, a cambio de subirlo cada año.
+- **Decidido (2026-12-21): el rango se queda en 2006–2040.** Las tablas proyectadas por año son 4: `draws`, `draw_numbers` y `prizes` (3 juegos × 35 años = 105 prefijos cada una) y `quarantine` (35). El rango sale de `scripts/uy_catalog_schema.py`. Los años vacíos, 2027 a 2040, son el 40 % de los prefijos: con los ~740 LIST por noche, el desperdicio es de 5 a 10 centavos al mes, menos de $1,20 al año. Tampoco explica los ~2.400 requests diarios.
+  - **Por qué no achicarlo a 2027:** si un enero se me olvida subirlo, la Lambda escribe el año nuevo en S3 pero Athena no lo ve. El oro se reconstruye cada noche sin esos sorteos y nada falla. Es el peor tipo de falla para este pipeline: perder datos sin enterarse.
+  - **Por qué no una proyección por fecha con `NOW`:** `year` es una proyección `integer`, y esa no acepta `NOW`. Habría que cambiar el tipo de proyección y revisar las consultas del oro que comparan `year` como número. Es mucho trabajo y mucho riesgo por centavos.
+  - **El aviso ya existe:** `tests/unit/sorteos/test_uy_catalog.py` empieza a fallar en 2039 (pasa mientras el año sea ≤ 2038), con tiempo de sobra antes del límite.
+  - **El porcentaje de particiones llenas solo sube:** hoy es 60 % (63 de 105), arriba del 50 % que pide AWS, y cada año se llenan 3 prefijos más. En 2040 llega al 100 %.
+  - **Respuesta corta para la charla:** "¿Por qué proyectas hasta 2040 si estamos en 2026? Porque achicarlo ahorra unos centavos al mes y me obliga a acordarme de subirlo cada enero. Si se me olvida, Athena deja de ver el año nuevo sin dar ningún error. Prefiero pagar los LIST vacíos. Un test me avisa dos años antes de llegar al límite."
 
 ### Hallazgo: dos snapshots viejos de RDS
 
@@ -1577,6 +1583,6 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
 - [ ] **Después de la corrida del 24-12:** migrar el token a SSM (plan en la Parada 13).
-- [ ] **Cuando quiera:** decidir el rango de proyección de Uruguay (2006–2040).
+- [x] ~~Decidir el rango de proyección de Uruguay~~: hecho el 2026-12-21, se queda en 2006–2040 (ver "¿De dónde salen los requests de S3?" en la sección del 2026-12-18).
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
