@@ -976,6 +976,17 @@ flowchart TB
 - Después: Secrets Manager → SSM Parameter Store ($0,40 → $0; pierdo la rotación gestionada, que no uso) y el job nocturno de GX de Uruguay solo las noches con datos nuevos (pierdo revalidar todo cada noche).
 - Son estimaciones con precios públicos; falta compararlas con Cost Explorer.
 
+### Pendientes de la parada
+
+- **Analizar SSM Parameter Store frente a Secrets Manager, con pros y contras** (anotado el 2026-12-21). Desde PR-062 el secreto guarda solo el token de scrape.do, así que el cambio sería chico, pero antes quiero saber qué gano y qué pierdo. Lo que hay que comparar, con lo que ya sé (lo marcado "a comprobar" no está verificado):
+  - **Costo:** Secrets Manager cobra $0,40 al mes por secreto más $0,05 por cada 10.000 llamadas. Un parámetro `SecureString` del nivel estándar de SSM no cobra por guardarse, y con la llave administrada `aws/ssm` tampoco hay cargo de KMS. Son $4,80 al año, casi un 20 % de la factura de ~$2,10 al mes.
+  - **Rotación:** Secrets Manager rota con una Lambda; SSM no rota. Hoy no la uso: scrape.do no tiene API para rotar y el 2026-11-26 lo hice a mano.
+  - **Volver atrás:** en la rotación usé `AWSPREVIOUS` como respaldo. SSM guarda un historial de versiones con etiquetas (`--name <param>:<versión>`). A comprobar si alcanza para el mismo procedimiento.
+  - **Borrado:** Secrets Manager borra con una ventana de recuperación de 7 a 30 días. En SSM, `delete-parameter` es inmediato y no se puede deshacer.
+  - **Permisos:** el rol del extractor pasaría de `secretsmanager:GetSecretValue` a `ssm:GetParameter`. A comprobar si también necesita `kms:Decrypt` con la llave `aws/ssm`. Secrets Manager admite políticas de recurso y SSM estándar no; hoy no uso ninguna.
+  - **Qué toca el cambio:** `get_scrape_do_token()` y la política del rol del extractor (`terraform/modules/iam/main.tf`). El secreto en sí está fuera de Terraform: el módulo solo lo lee con un `data`. El parámetro nuevo sí podría declararse en Terraform, pero sin el valor, porque si no el token quedaría en el state. El baseline de checkov no tiene hallazgos del secreto; a comprobar si aparecen reglas nuevas para SSM. El canario de GitHub no cambia: usa su propio secreto de repositorio.
+  - **Para la charla:** es la pregunta "¿pagas por algo que no usas?". La respuesta puede ser que sí, a propósito (la ventana de recuperación vale los $0,40), o que no y migrar. Lo que importa es poder defender la decisión.
+
 ## Las decisiones que tengo que poder defender (2026-12-06)
 
 ### 1. El pipeline corre fuera de la VPC (y no en subredes privadas con NAT)
@@ -1310,7 +1321,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
-| Parada 13 (idea) | Secrets Manager → SSM Parameter Store ($0,40 → $0) | Idea, no decidida. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
+| Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Pendiente (2026-12-21): analizar pros y contras antes de decidir.** Ver los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
 | Uruguay | Pozos del 12-06 y el 12-09 | Esperar hasta el 12-19 y el 12-22; si no llegan, quedan inferidos |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
