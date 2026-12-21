@@ -156,6 +156,7 @@
   - **Rarezas para revisar después:** el bucket de resultados de Athena también está registrado en Lake Formation, con el rol de los crawlers y sin modo híbrido. Además, los notebooks viejos apuntan a `processed/` de un bucket que ya no existe (`lottery-raw-data-prod`).
     - **Revisado el 2026-12-17 (solo lectura):** siguen abiertas las dos. Ver la revisión de pendientes del 2026-12-17 al final.
     - **El registro de Athena se quitó el 2026-12-18 (PR-063).** Queda abierta solo la de los notebooks.
+    - **Los notebooks se borraron el 2026-12-21 (#230).** Ver la sección de ese día al final.
 - **Tablas: Terraform vs crawler.** Yo recordaba que Uruguay estaba en Terraform y Santa Lucía en crawler, pero ya no es así: los esquemas de plata de los dos países están en Terraform (Santa Lucía desde PR-045.2, importado). La diferencia real está en las particiones: Santa Lucía las registra con un crawler (con el esquema bloqueado) y Uruguay usa *partition projection*, sin crawler. El oro, en los dos, lo crea el pipeline (CTAS o Lambda), no Terraform.
   - **Decisión:** medir *partition projection* para Santa Lucía en un PR aparte. Quitaría 2 crawlers y el paso de polling de Step Functions. Hay que medirlo antes porque `sorteo` es texto y un rango amplio haría que una consulta sin filtro revise miles de prefijos.
   - **Medición (2026-12-09): no conviene.** AWS da el criterio: *"If more than half of your projected partitions are empty, it is recommended that you use traditional partitions"* (documentación de Athena, partition projection). Lo medí con los datos reales, sin crear nada en AWS:
@@ -852,7 +853,7 @@ flowchart TB
 
 ### Pendientes de la parada
 
-- **(a) Mover el lock de DynamoDB al bucket del estado (`use_lockfile = true`) y retirar la tabla `loteria-tf-locks`.** `dynamodb_table` está obsoleto desde Terraform 1.10 y usamos 1.15.7. Orden seguro, un paso por `apply`:
+- ~~**(a) Mover el lock de DynamoDB al bucket del estado (`use_lockfile = true`) y retirar la tabla `loteria-tf-locks`.**~~ **Hecho el 2026-12-21 (PR-061: #217, #231 y #233).** `dynamodb_table` está obsoleto desde Terraform 1.10 y usamos 1.15.7. Orden seguro, un paso por `apply`:
   1. En `terraform/backend.tf` y `terraform/uy/backend.tf`, agregar `use_lockfile = true` **sin quitar** `dynamodb_table`: durante la transición Terraform toma los dos candados, así que nadie con una configuración vieja puede colarse. Subir `required_version` a `>= 1.10` en los dos stacks y correr `terraform init -reconfigure`.
   2. Cuando los dos stacks ya corrieron así, quitar `dynamodb_table` de los dos `backend.tf` y de `backend.hcl.example`.
   3. Quitar `aws_dynamodb_table.tf_locks` de bootstrap (no tiene `prevent_destroy`) y aplicar: se borra la tabla.
@@ -1316,14 +1317,14 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Dónde | Pendiente | Estado y lo que haría falta |
 |---|---|---|
 | Parada 9 | ~~Sacar el bucket de datos del secreto~~ | **Hecho el 2026-12-18** (PR-062, #218). Ver la sección del 2026-12-18 al final |
-| Parada 10 (a) | Candado del state en el bucket (`use_lockfile`) | **En curso.** PR-061.1 (#217) mergeado el 2026-12-18: los dos stacks toman los dos candados. Faltan .2 (quitar `dynamodb_table`, cerca del 12-24) y .3 (borrar la tabla desde bootstrap) |
+| Parada 10 (a) | ~~Candado del state en el bucket (`use_lockfile`)~~ | **Hecho el 2026-12-21** (PR-061: .1 #217, .2 #231, .3 #233). La tabla de DynamoDB ya no existe. Ver la sección del 2026-12-21 al final |
 | Parada 10 (b) | ~~State de bootstrap al bucket~~ | **Hecho el 2026-12-18** (PR-064, #222). Lo hicimos antes de (a): el backend de bootstrap usa solo el candado de S3, así que el orden no importaba |
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
-| Parada 3 (rareza) | Notebooks que apuntan a buckets o prefijos que ya no existen | **Revisado hoy:** 3 de los 5 notebooks de `notebooks/` leen `processed/` (`lottery_eda_sagemaker`, `processed_vs_downloaded`, `visualization_sorteos_premios`), y uno también `lottery-raw-data-prod`. Hoy no corren. Decidir en la fase de ML: marcarlos como históricos, borrarlos o pasarlos a Athena |
+| Parada 3 (rareza) | ~~Notebooks que apuntan a buckets o prefijos que ya no existen~~ | **Hecho el 2026-12-21** (#230): borré los 3 que leían `processed/`. Nadie los usaba, y ML va a leer de oro. Quedan `EDA_premios` y `EDA_sorteos`, que leen CSV locales |
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
 | Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Pendiente (2026-12-21): analizar pros y contras antes de decidir.** Ver los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio sería chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
-| Uruguay | Pozos del 12-06 y el 12-09 | Esperar hasta el 12-19 y el 12-22; si no llegan, quedan inferidos |
+| Uruguay | Pozos del 12-06 y el 12-09 | **2026-12-21:** el del 12-06 se perdió (14 intentos). Al del 12-09 le quedan los intentos del 12-21 y el 12-22 |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
 
 ### Para después (ya decidido)
@@ -1494,3 +1495,78 @@ Uso diciembre porque es el primer mes con solo este proyecto en la cuenta: antes
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía y la tercera medición del arranque del job de calidad.
 - [ ] **Cerca del 2026-12-24:** PR-061.2 (también mi `backend.hcl` local) y PR-061.3.
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
+
+## Lunes 2026-12-21 — PR-061 terminado, notebooks fuera y la fase 3
+
+### Repaso de pendientes
+
+Revisé los hallazgos de las 13 paradas. Solo quedaba uno abierto, el de los notebooks, y hoy se cerró. Lo que sigue abierto son verificaciones con fecha y decisiones mías (ver "Lo que sigue" al final). Los snapshots de RDS se borraron el 12-19 con PR-066 (#227 y #228): no tenían ninguna tabla de usuario.
+
+### La fase 3: Estados Unidos y Brasil, después de ML (#229)
+
+- **Qué es:** lo hablé con Claude Duet, que abrió el PR #229. Solo toca el README. Claude lo revisó (14 checks en verde, sin conflictos) y lo mergeó.
+- **El alcance:** cuando las primeras piezas de ML ya corran sobre Santa Lucía y Uruguay, entran **Estados Unidos (Powerball y Mega Millions)** y **Brasil (Mega-Sena)**. Argentina, Chile y México quedan diferidos.
+- **Cómo:** un adaptador por país y juego sobre `src/sorteos/core/`, igual que `uy/`; el mismo modelo de plata, con `game_rules` por fechas de vigencia; un stack de Terraform por país (`us/`, `br/`) y el mismo gate de GX antes del oro.
+- **El riesgo a medir primero:** algunas fuentes de Brasil solo responden a IPs brasileñas, y eso bloquearía una Lambda en `us-east-1`. Se mide antes de escribir código, como se hizo con Uruguay en `docs/uruguay/FINDINGS.md`.
+- **El nombre:** en el README dice "phase 3" en inglés a propósito, porque `roadmap-ml.md` ya tiene una "Fase 3" (SageMaker).
+- **Antes de un país nuevo:** subir lo común de las Lambdas de `uy/` a `core/` (Parada 2). Si no, cada país las copia.
+- **Respuesta corta para la charla:** "El tercer país no es para tener más datos. Es la prueba de que el núcleo no depende del país: si agregar Brasil me obliga a tocar `core/`, el diseño falló."
+
+### Pozos del 5 de Oro: el del 12-06 se perdió
+
+Lo revisé en el manifiesto de DynamoDB, solo leyendo:
+
+| Sorteo | Intentos | Último intento | Estado |
+|---|---|---|---|
+| 12-06 | 14 | noche del 12-19 | **Perdido:** nunca apareció el link de pozos |
+| 12-09 | 12 | noche del 12-20 | Sin link. Le quedan los intentos del 12-21 y el 12-22 |
+
+- El sitio sí publica los pozos nuevos (12-13, 12-16 y 12-20), pero no vuelve a completar las páginas viejas. Lo más probable es que el 12-09 termine inferido, como el 12-02 y el 12-06.
+
+### Los notebooks que leían `processed/` (#230)
+
+- Borré `lottery_eda_sagemaker`, `processed_vs_downloaded` y `visualization_sorteos_premios`. Ninguno podía correr, nadie los usa, y ML va a leer de oro.
+- `eda_2024-01_2025.md` enlazaba a uno de ellos para una tabla con las ciudades de los top 10 vendedores. Quité ese enlace. No copié la tabla al documento porque nombra a personas particulares; sigue en el historial de git.
+- Quedan `EDA_premios` y `EDA_sorteos`, que leen CSV locales.
+
+### PR-061 terminado: el candado del state vive solo en S3
+
+- **Paso 2 (#231):** quité `dynamodb_table` de los dos `backend.tf` y de `backend.hcl.example`.
+  - **Por qué no esperé al 12-24:** el periodo con dos candados protege contra código viejo que todavía use solo DynamoDB, corriendo al mismo tiempo que el nuevo. Ese código ya no existía: no había PRs abiertos ni worktrees, el CI nunca inicializa un backend (`-backend=false`), el stack principal ya había aplicado con los dos candados y Uruguay ya había planeado con los dos.
+  - **Una guarda nueva:** `make tf-init` y `make uy-tf-init` rechazan un `backend.hcl` que todavía tenga `dynamodb_table`. Un `-backend-config` agrega esa línea al bloque `backend` sin avisar, así que, con la tabla borrada, todos los planes habrían fallado.
+  - **Mi `backend.hcl` local:** Claude borró la línea de `dynamodb_table` y el comentario viejo de `legacy/`, y corrió el `init -reconfigure`. Los dos planes dieron `No changes`, sin el aviso de `Deprecated Parameter`.
+- **Paso 3 (#233):** la tabla salió de bootstrap.
+  - Plan guardado `1/0/1`, aplicado desde el árbol principal: 1 agregado (las reglas de lifecycle) y 1 destruido (la tabla). La tabla solo tenía 3 ítems `-md5`, sin ningún candado, así que no hacía falta respaldarla.
+  - **Las reglas de lifecycle:** una por stack (`bootstrap`, `main`, `uy`) sobre el prefijo completo `<key>/terraform.tfstate.tflock`. Cada plan deja una versión vieja y un delete marker en su `.tflock`. Las reglas borran esas versiones al día siguiente y quitan los delete markers que quedan solos. Las versiones del state no se tocan, se guardan para siempre. Lifecycle filtra por prefijo, no por sufijo; por eso va la key completa.
+  - **Checkov:** ningún hallazgo nuevo. Salió del baseline la entrada de la tabla, y `CKV2_AWS_61` ("el bucket no tiene lifecycle") ahora pasa en el bucket del state.
+  - **Verificación:** la tabla responde `ResourceNotFoundException`, las 3 reglas están `Enabled` y bootstrap, principal y Uruguay dan `No changes`. El resultado quedó en el tracker y en el runbook (#234).
+- **Lección (worktree):** el primer plan del stack principal en el worktree quería destruir la suscripción de correo de las alarmas. No era el cambio: `terraform.tfvars` está en `.gitignore` y no se copia a un worktree, así que `alert_email` quedaba vacío. Con el archivo copiado, el plan salió limpio. Un plan raro en un worktree puede venir de un archivo que falta, no del código.
+- **Respuesta corta para la charla:** "¿Cómo bloqueas el state? Con un archivo `.tflock` en el mismo bucket del state, la forma que recomienda Terraform desde la versión 1.11. Lo migré en tres pasos: los dos candados a la vez, después solo S3, después borrar la tabla. En ningún momento dos personas pudieron tener candados distintos sobre el mismo state. Una guarda en el Makefile impide que alguien vuelva a meter la tabla sin darse cuenta."
+
+### SSM frente a Secrets Manager (#232)
+
+- Quedó anotado como pendiente en la Parada 13: comparar pros y contras antes de decidir. El dato que más pesa: Secrets Manager tiene una ventana de recuperación de 7 a 30 días al borrar, y en SSM el borrado es inmediato.
+
+### El calendario de fin de año (Santa Lucía)
+
+Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline (12:00 de Guatemala), para traer el sorteo del sábado anterior.
+
+| Fecha | Sorteo | Qué pasa |
+|---|---|---|
+| Sáb 12-19 | Ordinario 3147 | Ya se jugó. Todavía no está en el lake: la corrida del 12-17 fue antes |
+| **Jue 12-24** | — | Nochebuena: **la corrida debería traer el 3147** |
+| Sáb 12-26 | **No hay sorteo** (Navidad) | |
+| Mié 12-30 | Ordinario 3148 | El último del año, en miércoles |
+| Jue 12-31 | — | Si el sitio todavía no publicó el 3148, trae 0 sorteos nuevos sin que sea un error. Entra el 7 de enero |
+
+- Si el sitio no funciona en Nochebuena, no se pierde nada: lo guarda unos 6 meses y la corrida siguiente lo trae.
+
+### Lo que sigue
+
+- [ ] **Martes 2026-12-22:** el último intento por los pozos del 12-09.
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Debería traer el 3147; es la primera escritura en `raw/` por el camino de PR-062 y la tercera medición del arranque del job de calidad (para decidir si se baja `dq_timeout_minutes` de 60).
+- [ ] **Cerca del 2026-12-23:** ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`.
+- [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
+- [ ] **Cuando quiera:** el análisis de SSM frente a Secrets Manager (Parada 13) y decidir el rango de proyección de Uruguay (2006–2040).
+- [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
+- [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
