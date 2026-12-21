@@ -96,7 +96,7 @@
 
     {id:"tfstate", x:1140, y:158, w:216, h:56, st:"ok", t:"Estado de Terraform", s:["S3 + lock DynamoDB"],
      title:"Estado remoto", desc:"El estado de Terraform vive en S3 con bloqueo en DynamoDB. El estado legacy se perdió una vez y hubo que reconstruirlo importando 67 recursos a mano.",
-     kv:{"Bucket":"loteria-tf-state-<account-id>","Lock":"loteria-tf-locks","Versionado":"sí, + prevent_destroy"},
+     kv:{"Bucket":"loteria-tf-state-<account-id>","Lock":"objeto <key>.tflock en el bucket (use_lockfile)","Versionado":"sí, + prevent_destroy"},
      warn:{k:"p",t:"No todo lo que gobierna la cuenta está en este estado. El grant de Lake Formation ALTER a nivel de base de datos se hizo fuera de banda: ningún plan iba a mostrar nunca que faltaba el de las tablas. Un recurso que no está en el estado es un recurso sobre el que Terraform no puede avisarte."}},
 
     {id:"extract", x:424, y:252, w:172, h:84, st:"ok", t:"Extractor", s:["Lambda · python","guard sobre silver/","escribe raw/"],

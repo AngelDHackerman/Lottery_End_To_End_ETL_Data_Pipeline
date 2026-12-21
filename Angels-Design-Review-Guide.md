@@ -580,7 +580,7 @@ no se recreó.
 - [ ] Lee [`terraform/uy/backend.tf`](terraform/uy/backend.tf). Explica por qué nunca se
   inicializa con `../backend.hcl`: ese archivo fija `key = main/...`, pisa la key del stack y el
   plan querría destruir todo.
-- [ ] El estado: bucket `loteria-tf-state-<account-id>`, tabla de lock `loteria-tf-locks`. Lee
+- [ ] El estado: bucket `loteria-tf-state-<account-id>`, que también guarda los candados (`<key>.tflock`, PR-061; la tabla `loteria-tf-locks` se borró en PR-061.3). Lee
   [`terraform/bootstrap/README.md`](terraform/bootstrap/README.md). ¿Por qué el bootstrap tenía
   su propio estado local, y cómo se movió al bucket que él mismo crea (PR-064, 2026-12-18)?
 - [ ] Corre los dos planes y comprueba que dan `No changes`:

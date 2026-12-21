@@ -5,9 +5,10 @@ every other Terraform stack in this repo depends on:
 
 - **S3 bucket** `loteria-tf-state-<AWS_ACCOUNT_ID>` — versioned, SSE-S3 encrypted,
   all public access blocked, `prevent_destroy = true`.
-- **DynamoDB table** `loteria-tf-locks` — `PAY_PER_REQUEST`, hash key `LockID`,
-  used for state locking until PR-061 moves every lock into the bucket
-  (`use_lockfile`).
+- **Lifecycle rules** on that bucket that expire the old versions and delete
+  markers each `<key>.tflock` leaves behind. Since PR-061 every stack locks its
+  state with that object (`use_lockfile`); the DynamoDB lock table
+  `loteria-tf-locks` was deleted in PR-061.3.
 
 ## Where its own state lives (PR-064)
 
@@ -46,7 +47,7 @@ rm terraform.tfstate terraform.tfstate.backup # the bucket holds it now
 Then copy the outputs into the main stack's backend config:
 
 ```bash
-terraform output          # prints state_bucket_name and lock_table_name
+terraform output          # prints state_bucket_name
 cp ../backend.hcl.example ../backend.hcl
 # edit ../backend.hcl: set bucket = state_bucket_name
 ```
