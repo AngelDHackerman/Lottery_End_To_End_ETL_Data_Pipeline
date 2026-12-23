@@ -56,6 +56,13 @@ jobs:
       # covered the day it is added. That one is excluded because it is not ours: it records
       # what AWS preinstalls in Glue 5.0 (urllib3 1.25.10, idna 2.10, requests 2.32.2, ...),
       # which the gate's install must not replace. It is still reported, below.
+      #
+      # One accepted finding (PR-067), by ID, so any other CVE in pillow still fails:
+      # CVE-2026-137940 (published 2026-12-22) crashes ImageMath's integer divide/modulo. Every
+      # pillow up to 13.0.0, the latest, is affected and there is no fixed release. pillow ships
+      # only in Uruguay's silver image, for pdfplumber; neither our code nor pdfplumber,
+      # pdfminer.six or pypdfium2 uses ImageMath. Remove the flag when a fixed pillow is out:
+      # bump it in requirements/uy-silver.txt and run `make uy-silver-lock`.
       - name: pip-audit (deployed locks)
         run: |
           status=0
@@ -63,6 +70,7 @@ jobs:
             [ "$lock" = requirements/uy-dq-glue-base.lock ] && continue
             echo "::group::$lock"
             pip-audit -r "$lock" --disable-pip --require-hashes --progress-spinner off \
+              --ignore-vuln CVE-2026-137940 \
               || { status=1; echo "::error file=$lock::known vulnerabilities in $lock"; }
             echo "::endgroup::"
           done
