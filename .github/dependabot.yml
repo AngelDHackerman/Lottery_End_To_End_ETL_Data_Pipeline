@@ -23,10 +23,11 @@ updates:
   # One entry for the whole repository: "/" already scans requirements/*.txt as well as
   # pyproject.toml. A second entry for "/requirements" (PR-053) proposed every bump twice.
   #
-  # What is left is requirements/extractor.txt — the input of the Lambda layer's lock — and
-  # it arrives red BY DESIGN: CI's "lock is in sync" check fails until someone runs
-  # `make lock` on the PR branch and commits requirements/extractor.lock (PR-046). Dependabot
-  # does not regenerate that lock, so that half stays manual.
+  # What is left is pyproject.toml and requirements/extractor.txt. A bump to the second, the
+  # input of the Lambda layer's lock, arrives red BY DESIGN: CI's "lock is in sync" check
+  # fails until someone runs `make lock` on the PR branch and commits
+  # requirements/extractor.lock (PR-046). Dependabot does not regenerate that lock, so that
+  # half stays manual.
   #
   # Dependabot reads none of the `.lock` files, so it never sees a transitive dependency that
   # ships. deps-audit.yml (PR-056) covers that half: pip-audit on every lock, weekly.
@@ -40,9 +41,23 @@ updates:
     # 3.9 runtime ships, so a bump there would describe a runtime we do not have. dq.txt's GX
     # pin mirrors the Terraform variable the DQ job installs from, and its pandas/pyarrow are
     # what Glue 5.0 ships. Bumping either file would make it lie.
+    #
+    # PR-068. glue-5.0-base.txt is a record too: what Glue 5.0 ships.
+    #
+    # The three uy-*.txt are real inputs, but Dependabot cannot read them. It downloads a `-c`
+    # constraint only when its name ends in .txt or .in; uy-fetch.txt and uy-silver.txt point
+    # at a .lock, so pip fails with "Could not open constraint file" and the WHOLE pip job dies,
+    # extractor.txt included (every run from 2026-11-23 to 2026-12-21). uy-dq.txt points at
+    # glue-5.0-base.txt, and Dependabot also fails when an included file references an excluded
+    # one. So a new requirements file with a `-c` line needs an entry here.
+    # The cost: version bumps for Uruguay are manual. deps-audit still checks their locks.
     exclude-paths:
       - "requirements/glue.txt"
       - "requirements/dq.txt"
+      - "requirements/glue-5.0-base.txt"
+      - "requirements/uy-dq.txt"
+      - "requirements/uy-fetch.txt"
+      - "requirements/uy-silver.txt"
     ignore:
       # A GX upgrade is a planned production change, not a bot's PR: the three pins together
       # (pyproject's dq and dev extras, dq.txt), `make dq-sync` to regenerate the committed
