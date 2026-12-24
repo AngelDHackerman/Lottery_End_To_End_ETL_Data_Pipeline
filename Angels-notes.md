@@ -1579,7 +1579,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 
 - [x] ~~Martes 2026-12-22: el último intento por los pozos del 12-09~~: no llegaron (ver la sección del 2026-12-23).
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Debería traer el 3147; es la primera escritura en `raw/` por el camino de PR-062 y la tercera medición del arranque del job de calidad (para decidir si se baja `dq_timeout_minutes` de 60).
-- [ ] **Cerca del 2026-12-23:** ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`.
+- [x] ~~Cerca del 2026-12-23: ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`~~: confirmado el 2026-12-24.
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
 - [ ] **Después de la corrida del 24-12:** migrar el token a SSM (plan en la Parada 13).
@@ -1625,7 +1625,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 ### Lo que sigue
 
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Confirmar el sorteo 3147, la escritura en `raw/` y la tercera medición del arranque del job de calidad.
-- [ ] **12-24 o 12-25:** confirmar que S3 borró las versiones viejas de los `.tflock`.
+- [x] ~~12-24 o 12-25: confirmar que S3 borró las versiones viejas de los `.tflock`~~: confirmado el 12-24. No queda ninguna versión en los 3 stacks, solo un delete marker en cada uno, que la misma regla debería quitar.
 - [ ] **Después de la corrida del 24-12, si sale bien:** migrar el token a SSM (plan en la Parada 13).
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [ ] **Cuando quiera:** arreglar la parte de Python de Dependabot.
