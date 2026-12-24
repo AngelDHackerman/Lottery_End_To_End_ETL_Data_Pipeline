@@ -1331,7 +1331,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
 | Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Decidido (2026-12-21): migrar a SSM después de la corrida del 2026-12-24.** Análisis y plan en los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio es chico |
 | PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
-| Uruguay | Pozos del 12-06 y el 12-09 | **2026-12-21:** el del 12-06 se perdió (14 intentos). Al del 12-09 le quedan los intentos del 12-21 y el 12-22 |
+| Uruguay | Pozos del 12-06 y el 12-09 | **Cerrado (2026-12-23):** los dos se perdieron, cada uno después de 14 intentos |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
 
 ### Para después (ya decidido)
@@ -1577,12 +1577,58 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 
 ### Lo que sigue
 
-- [ ] **Martes 2026-12-22:** el último intento por los pozos del 12-09.
+- [x] ~~Martes 2026-12-22: el último intento por los pozos del 12-09~~: no llegaron (ver la sección del 2026-12-23).
 - [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Debería traer el 3147; es la primera escritura en `raw/` por el camino de PR-062 y la tercera medición del arranque del job de calidad (para decidir si se baja `dq_timeout_minutes` de 60).
-- [ ] **Cerca del 2026-12-23:** ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`.
+- [x] ~~Cerca del 2026-12-23: ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`~~: confirmado el 2026-12-24.
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
 - [ ] **Después de la corrida del 24-12:** migrar el token a SSM (plan en la Parada 13).
 - [x] ~~Decidir el rango de proyección de Uruguay~~: hecho el 2026-12-21, se queda en 2006–2040 (ver "¿De dónde salen los requests de S3?" en la sección del 2026-12-18).
+- [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
+- [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
+
+## Miércoles 2026-12-23 — pozos cerrados, una CVE sin parche y un laboratorio viejo
+
+### Pozos del 5 de Oro: el del 12-09 también se perdió
+
+- La noche del 12-22 fue el intento 14 y último. La página sigue igual que el primer día, sin el link de pozos.
+- **Balance final:** 3 sorteos sin pozos publicados (12-02, 12-06 y 12-09). Los del 12-13, 12-16 y 12-20 sí llegaron.
+- Lo demás de Uruguay está bien: las últimas 6 noches terminaron en SUCCEEDED, y la última tuvo 0 en cuarentena y 0 huecos abiertos. Las 13 alarmas están en `OK`.
+
+### Las reglas de los `.tflock`: van bien, falta confirmar
+
+- Las 3 reglas están activas y ya no quedan versiones del 12-18.
+- Las 11 versiones del 12-21 seguían ahí. Es normal: con `NoncurrentDays: 1`, S3 redondea a la medianoche UTC siguiente, así que se podían borrar recién desde hoy a las 00:00 UTC, y el borrado es asíncrono.
+
+### PR-067: una CVE de `pillow` que no tiene arreglo (#239)
+
+- **Qué pasó:** `deps audit` se puso en rojo en `master` justo después de mergear el #238 (Dependabot, dos GitHub Actions). No fue culpa del PR: CVE-2026-137940 se publicó el 12-22.
+- **El problema:** el check es obligatorio y no existe una versión corregida. 13.0.0 es la última y también está afectada. Sin hacer nada, ningún PR podía entrar.
+- **Por qué la acepté:** el error está en `ImageMath` y solo tumba el proceso. `pillow` va únicamente en la imagen de silver de Uruguay, para `pdfplumber`, y ni mi código ni las librerías del PDF usan `ImageMath`.
+- **Cómo:** `--ignore-vuln` con ese único ID y el motivo al lado. Cualquier otra CVE sigue haciendo fallar el check.
+- **Respuesta corta para la charla:** "¿Qué haces con una vulnerabilidad que no tiene parche? Primero miro si el código afectado se usa. Aquí no se usa, así que la acepto por su ID, con el motivo escrito junto a la excepción y la condición para quitarla. Lo que no hago es apagar el check."
+
+### Hallazgo: Dependabot no revisa Python desde el 23 de noviembre
+
+- Fallaron las 6 corridas de `pip` desde entonces. La última no encontró `requirements/uy-fetch.lock`, que `uy-silver.txt` usa como restricción (`-c`). No sé por qué empezó ese día: la restricción es del 4 de noviembre.
+- **Qué se pierde:** los PRs con versiones nuevas. Las vulnerabilidades sí se revisan, porque `deps audit` corre cada semana sobre los `.lock`.
+- **Consecuencia:** nada me va a avisar cuando salga el `pillow` corregido.
+- **Lección:** un bot que falla en silencio se parece a un bot que no tiene nada que proponer.
+
+### Un laboratorio viejo en la misma cuenta
+
+- Encontré recursos de `serverless-task-api-project` que no recordaba. Las fechas y el código apuntan a mi repo `AWS_Community_Builder_Modular_Lab` (marzo de 2026), no a la lotería.
+- Eran una API HTTP pública, una Lambda, una tabla vacía, un bucket con 3 archivos de prueba, un grupo de usuarios de Cognito, un rol, 2 políticas y 2 grupos de logs. La Lambda no se usaba desde marzo.
+- **Lo que hizo Claude cuando se lo pedí:** respaldó los 3 archivos (MD5 comprobado), el código y la configuración en `~/backups/serverless-task-api-2026-12-23/`, y después borró todo. El usuario de prueba de Cognito no quedó en el respaldo.
+- **Lección:** al terminar un laboratorio, `terraform destroy` el mismo día. Aquí no encontré el state, y hubo que borrar recurso por recurso.
+
+### Lo que sigue
+
+- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Confirmar el sorteo 3147, la escritura en `raw/` y la tercera medición del arranque del job de calidad.
+- [x] ~~12-24 o 12-25: confirmar que S3 borró las versiones viejas de los `.tflock`~~: confirmado el 12-24. No queda ninguna versión en los 3 stacks, solo un delete marker en cada uno, que la misma regla debería quitar.
+- [ ] **Después de la corrida del 24-12, si sale bien:** migrar el token a SSM (plan en la Parada 13).
+- [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
+- [ ] **Cuando quiera:** arreglar la parte de Python de Dependabot.
+- [ ] **Cuando salga un `pillow` corregido:** subirlo en `uy-silver.txt`, correr `make uy-silver-lock` y quitar la excepción.
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
