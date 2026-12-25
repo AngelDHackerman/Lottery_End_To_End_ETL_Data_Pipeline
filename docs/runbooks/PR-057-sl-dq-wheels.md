@@ -108,5 +108,6 @@ start-up, slower on this run. The ~21 minutes of §1 were September's worst runs
 answered fast, so the total did not move. What the PR removes is the dependency: a slow or
 down PyPI no longer reaches the gate.
 
-`dq_timeout_minutes` stays at 60. The 2026-12-17 run, through the state machine, is the second
-sample.
+`dq_timeout_minutes` stayed at 60 until two more samples, both through the state machine:
+2026-12-17 and 2026-12-24, 86 s each. Lowering it is a PR of its own, because the variable's
+validation rejects anything under 30.

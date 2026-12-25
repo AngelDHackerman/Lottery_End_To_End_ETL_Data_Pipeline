@@ -185,5 +185,5 @@ payload has only that key and the same token, the description reads "Loteria pip
 scrape.do token (read by loteria.common.aws_secrets)", the previous version is `AWSPREVIOUS`,
 and `get_scrape_do_token()` reads it. The temporary files were deleted.
 
-Still to see: the first raw write on the new path, the next Thursday with a new draw. It uses
-the same `partitioned_bucket` the manual run already read from.
+The first raw write on the new path was draw 3147, on the scheduled run of 2026-12-24:
+`SUCCEEDED`, with the file under `raw/year=2026/sorteo=3147/`.
