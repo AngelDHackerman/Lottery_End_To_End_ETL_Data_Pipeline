@@ -1113,7 +1113,7 @@ Orden de deploy: **#203 → #204 → #205**, uno por vez, cada uno con su runboo
     - **Resultado:** SUCCEEDED y PASS con los mismos conteos que la corrida del 12-10 (sorteos: 15 expectativas, 128 filas; premios: 14 expectativas, 134.810 filas). Nada de PyPI. **El arranque no se cumplió:** 87 s, contra 79 s de la última corrida con PyPI. Instalar GX bajó de 26 s a 7 s, pero el resto del arranque de Glue fue más lento esta vez. Los ~21 minutos eran los peores casos de septiembre; últimamente PyPI respondía rápido. Lo que gana el PR es que PyPI caído o lento ya no puede romper el gate.
   - Con eso, más adelante se puede bajar `dq_timeout_minutes` de 60.
     - Todavía no: una corrida sola es ruido. La del jueves 2026-12-17 es la segunda medición.
-    - **Segunda medición (2026-12-17): 86 s**, casi igual que los 87 s del 12-11. Decidí esperar una tercera, la del jueves 2026-12-24, antes de bajarlo.
+    - **Segunda medición (2026-12-17): 86 s**, casi igual que los 87 s del 12-11. Decidí esperar una tercera, la del jueves 2026-12-24, antes de bajarlo. **Tercera (2026-12-24): 86 s** (ver la sección de ese día).
   - **Docs:** PR #209 (roadmap + resultados en los runbooks de PR-056 y PR-057), mergeado el 2026-12-11.
 - [x] **Limpiar los worktrees** cuando se mergee cada PR: ~~`../wt-055-3`~~ (borrado 2026-12-10), ~~`../wt-pip-audit`~~ (borrado 2026-12-10), ~~`../wt-sl-dq-wheels`~~ (borrado 2026-12-11), ~~`../wt-docs-056-057`~~ (#209, borrado 2026-12-11), ~~`../wt-sl-calendar`~~ (#206, borrado 2026-12-17) y ~~`../wt-processed`~~ (#207, borrado 2026-12-17). Cada uno tiene una copia de `backend.hcl` y `terraform.tfvars` (están en `.gitignore`). Las ramas de #205 y #209 también se borraron en GitHub.
 
@@ -1294,7 +1294,7 @@ Antes de cada paso se leyó el estado real y coincidía con el runbook. Cada pas
   3. `make upload-glue`: los 3 artefactos salieron idénticos a la versión anterior (mismo ETag).
 - **Verificación:** `lottery-vpc-prod` ya no existe, el state no tiene `module.network` y `make tf-plan` da `No changes`.
 - **Lección:** un plan guardado (`terraform plan -out` y después `terraform apply tfplan`) es la misma confirmación que el `yes`, pero hecha leyendo: se aplica exactamente lo que se leyó, ni un recurso más.
-- [ ] **Falta ver:** la corrida de Uruguay de la noche del 2026-12-18 y la de Santa Lucía del 2026-12-24. No deberían cambiar en nada, porque nada corría dentro de la VPC.
+- [x] ~~Falta ver: la corrida de Uruguay de la noche del 2026-12-18 y la de Santa Lucía del 2026-12-24~~: las dos en verde, sin cambios por la VPC.
 
 ## Revisión de pendientes y hallazgos (2026-12-17)
 
@@ -1330,7 +1330,7 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 3 (rareza) | ~~Notebooks que apuntan a buckets o prefijos que ya no existen~~ | **Hecho el 2026-12-21** (#230): borré los 3 que leían `processed/`. Nadie los usaba, y ML va a leer de oro. Quedan `EDA_premios` y `EDA_sorteos`, que leen CSV locales |
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
 | Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Decidido (2026-12-21): migrar a SSM después de la corrida del 2026-12-24.** Análisis y plan en los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio es chico |
-| PR-057 | Bajar `dq_timeout_minutes` de 60 | Espera la tercera medición, el 2026-12-24 |
+| PR-057 | Bajar `dq_timeout_minutes` de 60 | **Medido (2026-12-24):** 86 s por tercera vez. Falta el PR que lo baja, que también tiene que cambiar la validación de 30 como mínimo |
 | Uruguay | Pozos del 12-06 y el 12-09 | **Cerrado (2026-12-23):** los dos se perdieron, cada uno después de 14 intentos |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
 
@@ -1578,7 +1578,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 ### Lo que sigue
 
 - [x] ~~Martes 2026-12-22: el último intento por los pozos del 12-09~~: no llegaron (ver la sección del 2026-12-23).
-- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Debería traer el 3147; es la primera escritura en `raw/` por el camino de PR-062 y la tercera medición del arranque del job de calidad (para decidir si se baja `dq_timeout_minutes` de 60).
+- [x] ~~Jueves 2026-12-24: la corrida de Santa Lucía~~: en verde, con el 3147 (ver la sección del 2026-12-24).
 - [x] ~~Cerca del 2026-12-23: ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`~~: confirmado el 2026-12-24.
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
@@ -1610,7 +1610,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 
 ### Hallazgo: Dependabot no revisa Python desde el 23 de noviembre
 
-- Fallaron las 6 corridas de `pip` desde entonces. La última no encontró `requirements/uy-fetch.lock`, que `uy-silver.txt` usa como restricción (`-c`). No sé por qué empezó ese día: la restricción es del 4 de noviembre.
+- Fallaron las 6 corridas de `pip` desde entonces. La última no encontró `requirements/uy-fetch.lock`, que `uy-silver.txt` usa como restricción (`-c`). No sabía por qué empezó ese día; la causa está en la sección del 2026-12-24.
 - **Qué se pierde:** los PRs con versiones nuevas. Las vulnerabilidades sí se revisan, porque `deps audit` corre cada semana sobre los `.lock`.
 - **Consecuencia:** nada me va a avisar cuando salga el `pillow` corregido.
 - **Lección:** un bot que falla en silencio se parece a un bot que no tiene nada que proponer.
@@ -1624,11 +1624,58 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 
 ### Lo que sigue
 
-- [ ] **Jueves 2026-12-24:** la corrida de Santa Lucía. Confirmar el sorteo 3147, la escritura en `raw/` y la tercera medición del arranque del job de calidad.
+- [x] ~~Jueves 2026-12-24: la corrida de Santa Lucía~~: en verde, con el 3147 (ver la sección del 2026-12-24).
 - [x] ~~12-24 o 12-25: confirmar que S3 borró las versiones viejas de los `.tflock`~~: confirmado el 12-24. No queda ninguna versión en los 3 stacks, solo un delete marker en cada uno, que la misma regla debería quitar.
 - [ ] **Después de la corrida del 24-12, si sale bien:** migrar el token a SSM (plan en la Parada 13).
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
-- [ ] **Cuando quiera:** arreglar la parte de Python de Dependabot.
+- [x] ~~Cuando quiera: arreglar la parte de Python de Dependabot~~: hecho el 2026-12-24 (PR-068).
 - [ ] **Cuando salga un `pillow` corregido:** subirlo en `uy-silver.txt`, correr `make uy-silver-lock` y quitar la excepción.
+- [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
+- [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
+
+## Jueves 2026-12-24 — la corrida de Nochebuena y Dependabot arreglado
+
+### La corrida de Santa Lucía: el 3147 entró
+
+- `SUCCEEDED`, de 18:00:37 a 18:06:48 UTC. Las 13 alarmas quedaron en `OK`.
+- **`raw/`:** se escribió el archivo del 3147. Es el primer sorteo nuevo que entra desde que el bucket salió del secreto (PR-062), así que ese camino queda comprobado.
+- **Gate de calidad:** PASS, sin expectativas fallidas. 130 sorteos y 136.597 premios.
+- **Oro:** las 7 tablas cambiaron juntas a la generación `20261224T180636Z`.
+
+| Tabla de oro | 12-17 | 12-24 |
+|---|---|---|
+| `gold_draw_summary` | 129 | 130 |
+| `gold_winning_number_frequency` | 67.788 | 67.930 |
+| `gold_terminations` | 100 | 100 |
+| `gold_letters_distribution` | 32 | 32 |
+| `gold_geo_winnings` | 170 | 170 |
+| `gold_vendor_leaderboard` | 1.079 | 1.079 |
+| `gold_time_series` | 31 | 31 |
+
+### Arranque del job de calidad: tercera medición
+
+| | 12-11 | 12-17 | 12-24 |
+|---|---|---|---|
+| Primera línea del script | 87 s | 86 s | **86 s** |
+| Duración del job (`ExecutionTime`) | 103 s | 84 s | 82 s |
+
+- Las tres mediciones con el zip de wheels son casi iguales, así que ya se puede bajar `dq_timeout_minutes` de 60. La propuesta es 15.
+- **Ojo:** no alcanza con cambiar el número. La variable rechaza valores menores a 30, por los arranques de casi 22 minutos de septiembre, cuando GX se instalaba desde PyPI. El PR tiene que cambiar también esa validación y su explicación.
+
+### PR-068: Dependabot vuelve a revisar Python (#241)
+
+- **La causa:** Dependabot solo descarga una restricción `-c` si el archivo termina en `.txt` o `.in`. `uy-fetch.txt` y `uy-silver.txt` apuntan a un `.lock`, así que ese archivo nunca llegaba, `pip` fallaba y se caía la corrida completa, también para Santa Lucía.
+- **Por qué empezó el 23 de noviembre:** ese día el #175 llevó los archivos de Uruguay a `master`.
+- **El arreglo:** 4 archivos más en `exclude-paths`, los 3 `uy-*.txt` y `glue-5.0-base.txt`. Excluir solo el último no servía: `uy-dq.txt` lo referencia, y Dependabot también falla si un archivo incluido apunta a uno excluido.
+- **Cómo se probó:** Claude corrió la herramienta oficial de Dependabot en local con las dos configuraciones. La vieja falló igual que en GitHub y la nueva terminó bien. Después del merge, la corrida real salió en verde, la primera desde el 16 de noviembre.
+- **Lo que cuesta:** las versiones de Uruguay las subo a mano. `deps audit` sigue revisando sus vulnerabilidades.
+- **Respuesta corta para la charla:** "¿Cómo pruebas un cambio en la configuración de un bot? Lo corro en local con las dos configuraciones. Primero tiene que fallar la vieja con el mismo error que veo en GitHub; si no, no estoy probando mi problema. Después tiene que pasar la nueva."
+
+### Lo que sigue
+
+- [ ] **PR del timeout:** bajar `dq_timeout_minutes` de 60 y cambiar la validación.
+- [ ] **Migrar el token a SSM:** la corrida del 24-12 salió bien, así que ya se puede empezar (plan en la Parada 13).
+- [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
+- [ ] **Cuando salga un `pillow` corregido:** subirlo en `uy-silver.txt`, correr `make uy-silver-lock` y quitar la excepción. Lo tengo que mirar yo: Dependabot no revisa ese archivo.
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.

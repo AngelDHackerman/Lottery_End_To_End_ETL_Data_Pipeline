@@ -111,4 +111,5 @@ saves `terraform/tfplan`), reading the plan, then `terraform apply tfplan` and `
 A saved plan applies only what was read, so this is the same deploy with the confirmation done
 by reading.
 
-Still to see: the next scheduled run of each country.
+The next scheduled runs of both countries were green: Uruguay's nightly runs since 2026-12-18
+and Santa Lucía's of 2026-12-24.
