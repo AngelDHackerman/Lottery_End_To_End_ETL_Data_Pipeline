@@ -97,3 +97,17 @@ own rollback. A secret pending deletion is not billed. Deleting an SSM **paramet
 such window: it is immediate and takes every version with it.
 
 After that, the README's cost table loses its Secrets Manager row.
+
+## Executed 2026-12-24
+
+Run by Claude at the owner's request, after #244 merged.
+
+| Predicted | Seen |
+|---|---|
+| plan `0/5/0`, one of them a phantom | plan `0/5/0`, apply **0 added, 4 changed, 0 destroyed**; the plan afterwards says `No changes` |
+| the Glue artifacts in S3 match the local build | yes, the three MD5s |
+| the role reads the parameter and not the secret | IAM's policy simulator: `ssm:GetParameter` allowed, `secretsmanager:GetSecretValue` implicitDeny |
+| the extractor reads the token at import | yes, on a cold start: scrape.do answered HTTP 200 twice, and it stopped at draw 3147, already in Silver |
+| the run brings no new draw and Gold does not move | `verify-070` `SUCCEEDED` in 6 minutes: the gate passed on 130 draws and 136,597 prizes, and the 7 gold tables have the same row counts as that afternoon's run |
+
+Still to do: §6, after a green scheduled Thursday (2026-12-31 at the earliest).
