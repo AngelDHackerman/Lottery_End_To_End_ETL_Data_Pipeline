@@ -979,7 +979,7 @@ flowchart TB
 
 ### Pendientes de la parada
 
-- **SSM Parameter Store frente a Secrets Manager: decidido migrar a SSM, después de la corrida del 2026-12-24** (anotado el 2026-12-21, analizado y decidido el mismo día). Desde PR-062 el secreto guarda solo el token de scrape.do, así que el cambio es chico. Lo que comprobé:
+- **SSM Parameter Store frente a Secrets Manager: migrado a SSM el 2026-12-24 (PR-070); falta borrar el secreto** (anotado el 2026-12-21, analizado y decidido el mismo día). Desde PR-062 el secreto guarda solo el token de scrape.do, así que el cambio es chico. Lo que comprobé:
   - **Costo:** Secrets Manager cobra $0,40 al mes por secreto más $0,05 por cada 10.000 llamadas. Un parámetro `SecureString` del nivel estándar de SSM no cobra por guardarse ni por leerse (con el throughput estándar), y la llave administrada `aws/ssm` tampoco cobra. Son $4,80 al año, casi un 20 % de la factura de ~$2,10 al mes.
   - **Rotación:** Secrets Manager rota con una Lambda; SSM no rota. No la uso: scrape.do no tiene API para rotar y el 2026-11-26 lo hice a mano.
   - **Volver atrás:** SSM guarda hasta 100 versiones y se puede leer una vieja con `--name <param>:<versión>` o con una etiqueta. Lo que no tiene es `AWSPREVIOUS`: la Lambda siempre lee la última. Volver atrás es un paso más: leer la versión vieja y escribirla como una nueva.
@@ -1329,8 +1329,8 @@ Repasé todos los pendientes y hallazgos anotados en estas notas, parada por par
 | Parada 3 (rareza) | ~~El bucket de resultados de Athena está registrado en Lake Formation~~ | **Hecho el 2026-12-18** (PR-063, #220). Corrección a lo que anoté el 12-17: no lo registraron a mano en junio de 2026. Lo creó el stack viejo el 2025-07-11 (el 2026-06-08 es solo su última modificación), y nunca funcionó, porque su rol no confía en Lake Formation |
 | Parada 3 (rareza) | ~~Notebooks que apuntan a buckets o prefijos que ya no existen~~ | **Hecho el 2026-12-21** (#230): borré los 3 que leían `processed/`. Nadie los usaba, y ML va a leer de oro. Quedan `EDA_premios` y `EDA_sorteos`, que leen CSV locales |
 | Parada 13 | ~~Comparar la estimación de costos con Cost Explorer~~ | **Hecho el 2026-12-18:** unos $2,10 al mes, no $3,10. Ver la sección del 2026-12-18 (tarde) al final |
-| Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Decidido (2026-12-21): migrar a SSM después de la corrida del 2026-12-24.** Análisis y plan en los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio es chico |
-| PR-057 | Bajar `dq_timeout_minutes` de 60 | **Medido (2026-12-24):** 86 s por tercera vez. Falta el PR que lo baja, que también tiene que cambiar la validación de 30 como mínimo |
+| Parada 13 | Secrets Manager → SSM Parameter Store ($0,40 → $0) | **Desplegado (2026-12-24, PR-070).** Falta borrar el secreto después de un jueves en verde. Análisis y plan en los pendientes de la Parada 13. El secreto ya guarda solo el token (PR-062), así que el cambio es chico |
+| PR-057 | Bajar `dq_timeout_minutes` de 60 | **Hecho (2026-12-24, PR-069):** 15 minutos en producción |
 | Uruguay | Pozos del 12-06 y el 12-09 | **Cerrado (2026-12-23):** los dos se perdieron, cada uno después de 14 intentos |
 | Lección | El pipeline deja de esperar un pozo sin avisar | Decidido no agregar una alarma por ahora |
 
@@ -1582,7 +1582,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 - [x] ~~Cerca del 2026-12-23: ver que las reglas de lifecycle limpiaron las versiones viejas de los `.tflock`~~: confirmado el 2026-12-24.
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~El análisis de SSM frente a Secrets Manager~~: hecho el 2026-12-21, se migra (Parada 13).
-- [ ] **Después de la corrida del 24-12:** migrar el token a SSM (plan en la Parada 13).
+- [x] ~~Después de la corrida del 24-12: migrar el token a SSM~~: desplegado el 2026-12-24 (PR-070).
 - [x] ~~Decidir el rango de proyección de Uruguay~~: hecho el 2026-12-21, se queda en 2006–2040 (ver "¿De dónde salen los requests de S3?" en la sección del 2026-12-18).
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
@@ -1626,14 +1626,14 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 
 - [x] ~~Jueves 2026-12-24: la corrida de Santa Lucía~~: en verde, con el 3147 (ver la sección del 2026-12-24).
 - [x] ~~12-24 o 12-25: confirmar que S3 borró las versiones viejas de los `.tflock`~~: confirmado el 12-24. No queda ninguna versión en los 3 stacks, solo un delete marker en cada uno, que la misma regla debería quitar.
-- [ ] **Después de la corrida del 24-12, si sale bien:** migrar el token a SSM (plan en la Parada 13).
+- [x] ~~Después de la corrida del 24-12, si sale bien: migrar el token a SSM~~: desplegado el 2026-12-24 (PR-070).
 - [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
 - [x] ~~Cuando quiera: arreglar la parte de Python de Dependabot~~: hecho el 2026-12-24 (PR-068).
 - [ ] **Cuando salga un `pillow` corregido:** subirlo en `uy-silver.txt`, correr `make uy-silver-lock` y quitar la excepción.
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
 
-## Jueves 2026-12-24 — la corrida de Nochebuena y Dependabot arreglado
+## Jueves 2026-12-24 — la corrida de Nochebuena, Dependabot arreglado y el token en SSM
 
 ### La corrida de Santa Lucía: el 3147 entró
 
@@ -1659,7 +1659,7 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 | Primera línea del script | 87 s | 86 s | **86 s** |
 | Duración del job (`ExecutionTime`) | 103 s | 84 s | 82 s |
 
-- Las tres mediciones con el zip de wheels son casi iguales, así que ya se puede bajar `dq_timeout_minutes` de 60. La propuesta es 15.
+- Las tres mediciones con el zip de wheels son casi iguales, así que ya se puede bajar `dq_timeout_minutes` de 60. La propuesta es 15 (hecho el mismo día, PR-069).
 - **Ojo:** no alcanza con cambiar el número. La variable rechaza valores menores a 30, por los arranques de casi 22 minutos de septiembre, cuando GX se instalaba desde PyPI. El PR tiene que cambiar también esa validación y su explicación.
 
 ### PR-068: Dependabot vuelve a revisar Python (#241)
@@ -1671,11 +1671,45 @@ Santa Lucía sortea los sábados. El jueves es el día en que corre el pipeline 
 - **Lo que cuesta:** las versiones de Uruguay las subo a mano. `deps audit` sigue revisando sus vulnerabilidades.
 - **Respuesta corta para la charla:** "¿Cómo pruebas un cambio en la configuración de un bot? Lo corro en local con las dos configuraciones. Primero tiene que fallar la vieja con el mismo error que veo en GitHub; si no, no estoy probando mi problema. Después tiene que pasar la nueva."
 
+### PR-069: el job de calidad se corta a los 15 minutos (#243)
+
+- **El dato que faltaba:** Glue guarda el historial de las 27 corridas del job, así que no hacía falta decidir solo con tres mediciones.
+
+| Corridas | La más lenta, de principio a fin |
+|---|---|
+| 2 del 16 de septiembre (GX desde PyPI) | 1.307 s, casi 22 minutos |
+| 21 entre el 17-09 y el 10-12 (GX desde PyPI) | 174 s |
+| 4 desde el 11-12 (zip de wheels) | 116 s |
+
+- 15 minutos son cinco veces la más lenta de las últimas 25. La validación pasó de un mínimo de 30 a uno de 5.
+- **Aplicado:** `0/1/0`, y el plan posterior dio `No changes`.
+- **El riesgo que acepto:** si un arranque vuelve a tardar 20 minutos, llega una alerta falsa de calidad y el oro no se reconstruye. El oro anterior queda en su lugar, y se arregla subiendo el valor y volviendo a correr.
+
+### PR-070: el token de scrape.do vive en SSM (#244)
+
+- **El parámetro:** `/loteria/prod/scrape_do_token`, un `SecureString` con la llave `aws/ssm`. Claude lo creó con una copia del token y comparó los dos valores sin mostrarlos: iguales.
+- **El código:** `get_scrape_do_token()` lee de SSM. El valor es el token solo, sin JSON.
+- **Los permisos:** el rol del extractor puede leer ese parámetro y ya no puede leer el secreto (comprobado con el simulador de IAM). No hizo falta `kms:Decrypt`, como había anotado en la Parada 13.
+- **Terraform nunca lee el token:** arma el ARN con el nombre. Tampoco busca el secreto, así que borrarlo después no rompe ningún plan.
+- **Aplicado:** el plan decía `0/5/0` y el apply `0/4/0`. La diferencia es `gold_purge`, el cambio fantasma de siempre. El plan posterior dio `No changes`.
+- **La corrida manual:** `verify-070`, en verde de principio a fin (6 minutos).
+  - El extractor arrancó de cero con el token de SSM y scrape.do respondió HTTP 200 dos veces. No bajó nada porque el 3147 ya estaba en el lake.
+  - El gate dio PASS con las mismas filas, y las 7 tablas de oro quedaron con los mismos números en la generación `20261225T025154Z`.
+  - Fue también la primera corrida con el timeout de 15 minutos: la primera línea del script salió a los 94 s y el job terminó en 120 s.
+- **La rotación cambió:** el procedimiento nuevo está en el §5 de `docs/runbooks/PR-070-token-to-ssm.md`. Para volver atrás hay que leer la versión vieja y escribirla como una nueva.
+- **El secreto viejo sigue ahí** como respaldo. Mientras exista, sigue costando $0,40 al mes.
+- **Respuesta corta para la charla:** "¿Cómo migras un secreto sin cortar el servicio? Primero copio el valor al lugar nuevo y compruebo que sea igual, sin mostrarlo. Después cambio el código y el permiso juntos, y lo pruebo con una corrida real. El secreto viejo queda como marcha atrás hasta que una corrida programada salga bien, y se borra con una ventana de 30 días."
+
+### El CI que no arrancaba
+
+- Los checks del #244 quedaron parados unos minutos. Hubo dos pushes con 5 segundos de diferencia, el CI permite una corrida por PR, y la primera se quedó atascada a medio cancelar, con un job en cola sin máquina asignada. La segunda esperaba a que terminara.
+- Se soltó sola a los pocos minutos y pasó en verde. No era el código.
+- **Lección:** si los checks de un PR no se mueven, mirar si hay una corrida anterior del mismo PR sin cerrar. Otro push no ayuda, porque entra en la misma cola.
+
 ### Lo que sigue
 
-- [ ] **PR del timeout:** bajar `dq_timeout_minutes` de 60 y cambiar la validación.
-- [ ] **Migrar el token a SSM:** la corrida del 24-12 salió bien, así que ya se puede empezar (plan en la Parada 13).
-- [ ] **Jueves 2026-12-31:** puede traer 0 sorteos (el 3148 es del miércoles 30).
+- [ ] **Jueves 2026-12-31:** la primera corrida programada con el token en SSM y el timeout de 15 minutos (la manual del 24-12 ya salió en verde). Puede traer 0 sorteos (el 3148 es del miércoles 30), y aun así prueba las dos cosas.
+- [ ] **Después de ese jueves, si sale en verde:** borrar el secreto `lottery_secret_prod_2` con la ventana de 30 días (§6 del runbook de PR-070) y quitar la fila de Secrets Manager de la tabla de costos del README.
 - [ ] **Cuando salga un `pillow` corregido:** subirlo en `uy-silver.txt`, correr `make uy-silver-lock` y quitar la excepción. Lo tengo que mirar yo: Dependabot no revisa ese archivo.
 - [ ] **Principios de enero de 2027:** ver la factura cerrada de diciembre y confirmar los ~$2,10.
 - [ ] **Mediados de enero de 2027:** el calendario oficial 2027 de Santa Lucía y repetir el cruce con plata.
