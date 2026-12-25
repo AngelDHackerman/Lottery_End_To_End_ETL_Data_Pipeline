@@ -1,36 +1,32 @@
-import json
 import os
 
 import boto3
 
-# Cloning into a new account should only require changing the secret name in ONE place:
-# the LOTERIA_SECRET_NAME env var (set by Terraform — see terraform/modules/etl-lambda).
-# The defaults keep the current prod behaviour when the vars are unset.
-# PR-034: the B105 suppression below. This is the secret's NAME in Secrets Manager, not its
-# value — bandit's hardcoded-password heuristic fires on any assignment to an identifier
-# containing "secret". The name is deliberately public: it is what the IAM policies scope to,
-# and it appears in terraform/ and in the runbooks.
-DEFAULT_SECRET_NAME = "lottery_secret_prod_2"  # nosec B105
+# Cloning into a new account should only require changing the parameter's name in ONE place:
+# the SCRAPE_DO_PARAMETER_NAME env var (set by Terraform — see terraform/modules/etl-lambda).
+# The defaults keep the current prod behaviour when the vars are unset. The name is
+# deliberately public: it is what the IAM policy scopes to.
+DEFAULT_PARAMETER_NAME = "/loteria/prod/scrape_do_token"
 DEFAULT_REGION = "us-east-1"
 
 
 def get_scrape_do_token() -> str:
-    """Return the scrape.do token from Secrets Manager.
+    """Return the scrape.do token from SSM Parameter Store.
 
-    PR-062: the token is the only value this module reads. The secret used to carry the data
-    bucket's ARN too (and, until PR-041.2, the simple bucket's), and ``get_secrets()`` handed
-    both back as one dict. A bucket name is not a secret: Terraform already passes it to
-    every component as ``PARTITIONED_BUCKET``, and reading it from here is what made the
-    transformer's Glue role need ``secretsmanager:GetSecretValue`` on a secret that also
-    holds the token. Any other key still in the payload is ignored, so the owner can remove
-    the old bucket keys by hand at any time after the deploy.
+    PR-070: the token moved here from Secrets Manager, whose rotation, replication and
+    resource policies nothing used. The parameter is a SecureString whose value is the token
+    itself, not a JSON document. It is encrypted with the AWS managed key ``aws/ssm``, which
+    any principal of the account may use through SSM, so ``ssm:GetParameter`` on the parameter
+    is the only grant the extractor's role needs.
 
-    A missing secret or a missing key raises (``ClientError`` or ``KeyError``) instead of
-    returning something empty: this runs at the extractor's import, and a blank token would
-    only surface later as a 401 from the proxy.
+    Always reads the latest version. Terraform never reads the value: a
+    ``data "aws_ssm_parameter"`` would decrypt it into the state.
+
+    A missing parameter raises ``ClientError`` instead of returning something empty: this runs
+    at the extractor's import, and a blank token would only surface later as a 401 from the
+    proxy.
     """
-    secret_name = os.environ.get("LOTERIA_SECRET_NAME", DEFAULT_SECRET_NAME)
+    name = os.environ.get("SCRAPE_DO_PARAMETER_NAME", DEFAULT_PARAMETER_NAME)
     region_name = os.environ.get("AWS_REGION", DEFAULT_REGION)
-    client = boto3.session.Session().client(service_name="secretsmanager", region_name=region_name)
-    response = client.get_secret_value(SecretId=secret_name)
-    return json.loads(response["SecretString"])["scrape_do_token"]
+    client = boto3.session.Session().client(service_name="ssm", region_name=region_name)
+    return client.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]

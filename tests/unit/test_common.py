@@ -6,13 +6,12 @@ break silently:
 
 * ``metrics`` must **never raise** — telemetry that can fail the pipeline it observes is
   worse than no telemetry;
-* ``aws_secrets`` returns only the scrape.do token (PR-062): a bucket name is not a secret,
-  and every component gets its bucket from ``PARTITIONED_BUCKET``.
+* ``aws_secrets`` returns the scrape.do token, decrypted, from SSM (PR-070), and raises when
+  it is not there.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 
 import boto3
@@ -29,66 +28,53 @@ BUCKET = "test-bucket"
 # ==========================================================================================
 # aws_secrets
 # ==========================================================================================
-# PR-062: the payload the code should be handed once the owner removes the old bucket keys by
-# hand, and the payload prod carries until then. Both must give the same token.
-TOKEN_ONLY_PAYLOAD = {"scrape_do_token": "a-token"}
-LEGACY_PAYLOAD = {
-    "s3_bucket_simple_data_storage_prod_arn": "arn:aws:s3:::lottery-data-simple-prod",
-    "s3_bucket_partitioned_data_storage_prod_arn": "arn:aws:s3:::lottery-partitioned-storage-prod",
-    "scrape_do_token": "a-token",
-}
-
-
 @pytest.fixture
-def secretsmanager(monkeypatch):
-    """A fake Secrets Manager holding a payload under a test-specific name."""
+def ssm(monkeypatch):
+    """A fake Parameter Store holding the token under a test-specific name."""
     with mock_aws():
-        client = boto3.client("secretsmanager", region_name=REGION)
+        client = boto3.client("ssm", region_name=REGION)
 
-        def _create(payload=None, name="test-secret"):
-            client.create_secret(Name=name, SecretString=json.dumps(payload or TOKEN_ONLY_PAYLOAD))
-            monkeypatch.setenv("LOTERIA_SECRET_NAME", name)
+        def _create(name="/test/token", value="a-token"):
+            client.put_parameter(Name=name, Value=value, Type="SecureString")
+            monkeypatch.setenv("SCRAPE_DO_PARAMETER_NAME", name)
             monkeypatch.setenv("AWS_REGION", REGION)
-            return name
+            return client
 
         yield _create
 
 
 class TestGetScrapeDoToken:
-    def test_returns_the_token_verbatim(self, secretsmanager):
-        secretsmanager()
+    def test_returns_the_token_decrypted(self, ssm):
+        """Without WithDecryption=True, SSM answers with the ciphertext instead of an error,
+        and the proxy would be the first to complain."""
+        ssm()
         assert aws_secrets.get_scrape_do_token() == "a-token"
 
-    def test_the_old_bucket_keys_are_ignored(self, secretsmanager):
-        """PR-062. Prod keeps both bucket keys until the owner removes them by hand, after
-        the deploy. The code must not wait for that edit, and must not need them either."""
-        secretsmanager(payload=LEGACY_PAYLOAD)
-        assert aws_secrets.get_scrape_do_token() == "a-token"
-
-    def test_no_bucket_is_read_from_the_secret(self):
-        """The bucket comes from PARTITIONED_BUCKET now. The old dict-returning helper and
-        its ARN-stripping shim are gone, so nothing can go back to reading one here."""
-        assert not hasattr(aws_secrets, "get_secrets")
-        assert not hasattr(aws_secrets, "_bucket_name")
-
-    def test_reads_the_secret_name_from_the_environment(self, secretsmanager):
+    def test_reads_the_parameter_name_from_the_environment(self, ssm):
         """PR-017: cloning into another account should mean changing one env var, not code."""
-        secretsmanager(name="some-other-secret")
-        assert aws_secrets.get_scrape_do_token() == "a-token"
+        ssm(name="/some/other/name", value="another-token")
+        assert aws_secrets.get_scrape_do_token() == "another-token"
 
-    def test_a_missing_secret_raises_rather_than_returning_empty(self, secretsmanager, monkeypatch):
+    def test_defaults_to_the_prod_parameter(self, ssm, monkeypatch):
+        ssm(name="/loteria/prod/scrape_do_token", value="prod-token")
+        monkeypatch.delenv("SCRAPE_DO_PARAMETER_NAME")
+        assert aws_secrets.get_scrape_do_token() == "prod-token"
+
+    def test_a_rotated_token_is_the_one_returned(self, ssm):
+        """Rotating (and rolling back) writes a new version; the code always reads the latest."""
+        client = ssm()
+        client.put_parameter(
+            Name="/test/token", Value="rotated", Type="SecureString", Overwrite=True
+        )
+        assert aws_secrets.get_scrape_do_token() == "rotated"
+
+    def test_a_missing_parameter_raises_rather_than_returning_empty(self, ssm, monkeypatch):
         """This runs at the extractor's import. An empty token would surface much later, as a
         401 from the proxy in the middle of a Thursday run."""
-        secretsmanager()
-        monkeypatch.setenv("LOTERIA_SECRET_NAME", "does-not-exist")
+        ssm()
+        monkeypatch.setenv("SCRAPE_DO_PARAMETER_NAME", "/does/not/exist")
 
         with pytest.raises(ClientError):
-            aws_secrets.get_scrape_do_token()
-
-    def test_a_payload_without_the_token_raises(self, secretsmanager):
-        secretsmanager(payload={"something_else": "x"})
-
-        with pytest.raises(KeyError):
             aws_secrets.get_scrape_do_token()
 
 

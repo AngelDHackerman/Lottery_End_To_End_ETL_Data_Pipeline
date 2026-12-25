@@ -118,7 +118,7 @@ resource "aws_cloudwatch_metric_alarm" "sfn_no_recent_success" {
 # the execution, so alarm 1 already covers it — a second alarm would only duplicate the email.
 resource "aws_cloudwatch_metric_alarm" "extractor_errors" {
   alarm_name        = "${local.alarm_prefix}-extractor-errors-${var.environment}"
-  alarm_description = "The extractor Lambda (${var.extractor_lambda_name}) reported an error. Most likely: the scrape failed (see the scrapedo-failed alarm and the Cloudflare waiting-room caveat in PR-026's runbook), the site's layout changed, or Secrets Manager/S3 access broke. Counts EVERY failed attempt: if no sfn-execution-failed email follows, a Step Functions retry absorbed it and the run went on."
+  alarm_description = "The extractor Lambda (${var.extractor_lambda_name}) reported an error. Most likely: the scrape failed (see the scrapedo-failed alarm and the Cloudflare waiting-room caveat in PR-026's runbook), the site's layout changed, or SSM/S3 access broke. Counts EVERY failed attempt: if no sfn-execution-failed email follows, a Step Functions retry absorbed it and the run went on."
 
   namespace   = "AWS/Lambda"
   metric_name = "Errors"

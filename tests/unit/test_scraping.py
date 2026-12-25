@@ -12,7 +12,7 @@ Two things broke the pipeline on 2026-08-20, and both were invisible to the exis
    written prize-less files. Nothing failed — that is what makes it dangerous.
 
 ``scraping.py`` calls ``get_scrape_do_token()`` at MODULE scope, so importing it normally
-reaches Secrets Manager, and it reads ``PARTITIONED_BUCKET`` from the environment there too
+reaches SSM, and it reads ``PARTITIONED_BUCKET`` from the environment there too
 (PR-062). ``scraping_module`` below patches the first, sets the second and imports under
 both, which is the same trick ``tests/conftest.py`` uses for the ``awsglue`` stub.
 """
@@ -39,7 +39,7 @@ FAKE_TOKEN = "test-token-123"
 
 @pytest.fixture(scope="module")
 def scraping_module():
-    """Import ``loteria.extractor.scraping`` with Secrets Manager patched out.
+    """Import ``loteria.extractor.scraping`` with the SSM call patched out.
 
     The module reads its token and bucket names at import time, so the patch has to wrap the
     import itself, not just the call. Popping any cached copy first matters when another

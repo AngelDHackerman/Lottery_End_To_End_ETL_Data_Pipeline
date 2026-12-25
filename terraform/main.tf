@@ -41,7 +41,8 @@ module "iam" {
   source      = "./modules/iam"
   environment = var.environment
   aws_region  = var.aws_region
-  secret_name = var.lottery_secret_name
+
+  scrape_do_parameter_name = var.scrape_do_parameter_name
 
   # Bucket references from the storage module.
   partitioned_bucket_name    = module.storage.partitioned_bucket_name
@@ -87,8 +88,8 @@ module "etl_lambda" {
 
   lambda_exec_role_arn = module.iam.lambda_exec_role_arn
 
-  partitioned_bucket_name = module.storage.partitioned_bucket_name
-  secret_name             = var.lottery_secret_name
+  partitioned_bucket_name  = module.storage.partitioned_bucket_name
+  scrape_do_parameter_name = var.scrape_do_parameter_name
 
   # PR-023: own the function's log group so it has a retention policy.
   log_retention_days = var.log_retention_days

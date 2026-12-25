@@ -104,10 +104,15 @@ variable "dq_wheels_path" {
 }
 
 # --- iam module (PR-009) ---
-variable "lottery_secret_name" {
-  description = "Name of the lottery secret in Secrets Manager (holds the scrape.do token). Its ARN scopes the extractor Lambda's secretsmanager grant."
+variable "scrape_do_parameter_name" {
+  description = "Name of the SSM SecureString that holds the scrape.do token (PR-070). Created outside Terraform (`make secrets`), and only its name is used here: reading it with a data source would put the token in the state."
   type        = string
-  default     = "lottery_secret_prod_2"
+  default     = "/loteria/prod/scrape_do_token"
+
+  validation {
+    condition     = startswith(var.scrape_do_parameter_name, "/")
+    error_message = "scrape_do_parameter_name must start with \"/\": the IAM grant's ARN is built from it."
+  }
 }
 
 variable "personal_iam_users" {

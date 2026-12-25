@@ -51,9 +51,9 @@
 # ---------------------------------------------------------------------------------------
 # NAMING / LOOKUP
 # ---------------------------------------------------------------------------------------
-# environment         = "prod"                  # suffix on nearly every resource name
-# aws_region          = "us-east-1"
-# lottery_secret_name = "lottery_secret_prod_2" # must already exist in Secrets Manager
+# environment              = "prod" # suffix on nearly every resource name
+# aws_region               = "us-east-1"
+# scrape_do_parameter_name = "/loteria/prod/scrape_do_token" # SSM; `make secrets` creates it
 
 # ---------------------------------------------------------------------------------------
 # OBSERVABILITY (PR-023 / PR-025)

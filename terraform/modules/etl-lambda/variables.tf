@@ -51,8 +51,8 @@ variable "partitioned_bucket_name" {
   type        = string
 }
 
-variable "secret_name" {
-  description = "Name of the lottery secret in Secrets Manager, passed as LOTERIA_SECRET_NAME."
+variable "scrape_do_parameter_name" {
+  description = "Name of the SSM SecureString with the scrape.do token, passed as SCRAPE_DO_PARAMETER_NAME (PR-070)."
   type        = string
 }
 

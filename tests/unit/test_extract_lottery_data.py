@@ -118,7 +118,7 @@ def s3():
 
 @pytest.fixture
 def scraping(monkeypatch):
-    """Import the module with its import-time Secrets Manager call neutralised.
+    """Import the module with its import-time SSM call neutralised.
 
     Patch ``get_scrape_do_token`` on the source module and set ``PARTITIONED_BUCKET`` (PR-062),
     evict any previously-imported copy (it would carry another test module's bucket name),

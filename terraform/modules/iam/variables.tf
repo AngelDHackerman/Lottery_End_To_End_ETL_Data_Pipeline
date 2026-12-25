@@ -10,9 +10,9 @@ variable "aws_region" {
   type        = string
 }
 
-# --- Secret (narrowed secretsmanager grant) ---
-variable "secret_name" {
-  description = "Name of the lottery secret in Secrets Manager. Its ARN is resolved via a data source and used to scope the extractor Lambda's secretsmanager grant."
+# --- The scrape.do token (PR-070) ---
+variable "scrape_do_parameter_name" {
+  description = "Name of the SSM SecureString with the scrape.do token, starting with \"/\". The extractor Lambda's ssm:GetParameter grant is scoped to the ARN built from it."
   type        = string
 }
 
