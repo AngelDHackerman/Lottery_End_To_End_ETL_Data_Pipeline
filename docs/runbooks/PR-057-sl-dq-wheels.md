@@ -109,5 +109,5 @@ answered fast, so the total did not move. What the PR removes is the dependency:
 down PyPI no longer reaches the gate.
 
 `dq_timeout_minutes` stayed at 60 until two more samples, both through the state machine:
-2026-12-17 and 2026-12-24, 86 s each. Lowering it is a PR of its own, because the variable's
-validation rejects anything under 30.
+2026-12-17 and 2026-12-24, 86 s each. PR-069 then lowers it to 15 and
+moves the variable's validation from `>= 30` to `>= 5`.

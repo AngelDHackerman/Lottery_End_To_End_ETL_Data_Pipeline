@@ -112,14 +112,21 @@ variable "silver_prefix" {
 }
 
 variable "dq_timeout_minutes" {
-  description = "Hard stop for the DQ job, in minutes. NOT a budget for the validation — that is a constant ~90s of billed time. It is a budget for the STARTUP, which --additional-python-modules makes wildly variable: the two runs of 2026-09-16 spent 21m47s and 20m08s before the script's first log line, while 09-17 and 09-20 took under 2 minutes end to end (start-up: 8s). The startup most likely got cached by Glue after the first run, but AWS does not document that and four runs cannot prove it — so this is sized against the worst case OBSERVED, not the common one. At the original 30 the slow case left ~8 minutes of margin, and a slow PyPI day would have tripped the timeout, which the state machine's Catch reports as NotifyDQFailure — a false 'Silver failed quality' alert that also blocks Gold. 60 buys margin; it does not make the job slower, because billed time excludes the startup. PR-033.1, corrected in PR-033.2. PR-057 stopped installing from PyPI (the zip of wheels starts in about a minute on Uruguay's identical job); lowering this waits for this job's own measured start-ups."
+  # PR-069: 60 -> 15. The 60 (PR-033.1) covered start-ups of 20-22 minutes, seen on the two runs
+  # of 2026-09-16, when the job installed great-expectations from PyPI. PR-057 removed that
+  # install. The 25 runs from 2026-09-17 to 2026-12-24 took 174 s at most from StartedOn to
+  # CompletedOn (116 s with the zip of wheels), so 15 minutes is five times the slowest of them.
+  #
+  # When it trips, the state machine's Catch sends "Silver failed quality" and Gold is not
+  # rebuilt: last week's Gold stays, and a rerun is the way out. If a slow start-up ever causes
+  # that, raise this value.
+  description = "Hard stop for the Silver DQ job, in minutes. A runaway guard: the whole job takes about 2."
   type        = number
-  default     = 60
+  default     = 15
 
   validation {
-    # Below the slowest startup this job has been measured at (21m47s) it is not a runaway
-    # guard, it is a scheduled false alarm.
-    condition     = var.dq_timeout_minutes >= 30
-    error_message = "dq_timeout_minutes must be >= 30: the slowest observed startup alone is ~22 minutes."
+    # Under 5 minutes, an ordinary slow start-up would be a false quality alert.
+    condition     = var.dq_timeout_minutes >= 5
+    error_message = "dq_timeout_minutes must be >= 5: the slowest ordinary run took about 3 minutes."
   }
 }
