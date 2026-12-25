@@ -7,7 +7,7 @@
 # PR-009 also TIGHTENS three previously-wildcarded grants (applied in-place after import,
 # NOT a no-op — see runbook):
 #   - lambda + glue secretsmanager access  -> the single lottery secret ARN (glue's grant
-#     removed in PR-062: only the extractor Lambda reads the secret now)
+#     removed in PR-062; the Lambda's became ssm:GetParameter in PR-070)
 #   - Step Function glue:* job actions      -> the specific transform job ARN
 #   - Step Function glue:* crawler actions  -> the two silver crawler ARNs
 # The personal IAM-user athena grants are gated behind var.personal_iam_users (default
@@ -15,14 +15,13 @@
 
 data "aws_caller_identity" "current" {}
 
-# Resolve the lottery secret ARN by name (portable across accounts — the random suffix
-# and account id are filled in by AWS, so policies stay exact without hard-coding).
-data "aws_secretsmanager_secret" "lottery" {
-  name = var.secret_name
-}
-
 locals {
   account_id = data.aws_caller_identity.current.account_id
+
+  # PR-070: built from the name, never looked up. `data "aws_ssm_parameter"` decrypts the
+  # value by default and would leave the token in the state. The name starts with "/", which
+  # is the separator after "parameter".
+  scrape_do_parameter_arn = "arn:aws:ssm:${var.aws_region}:${local.account_id}:parameter${var.scrape_do_parameter_name}"
 
   # ARNs for the resources the Step Function drives. Constructed from names here; PR-010
   # (etl-lambda), PR-011 (etl-glue) and PR-012 (catalog/orchestration) will swap these for
@@ -375,7 +374,7 @@ resource "aws_iam_role_policy_attachment" "glue_dq_attach_policy" {
   policy_arn = aws_iam_policy.glue_dq_policy.arn
 }
 
-# Lambda: S3 + Secrets
+# Lambda: S3 + the scrape.do token
 data "aws_iam_policy_document" "lambda_custom_doc" {
   statement {
     sid    = "S3Access"
@@ -397,13 +396,13 @@ data "aws_iam_policy_document" "lambda_custom_doc" {
   }
 
   statement {
-    sid    = "SecretsManagerAccess"
-    effect = "Allow"
-    actions = [
-      "secretsmanager:GetSecretValue",
-      "secretsmanager:DescribeSecret"
-    ]
-    resources = [data.aws_secretsmanager_secret.lottery.arn] # PR-009: narrowed from "*"
+    # PR-070 (was secretsmanager:GetSecretValue). No kms:Decrypt: the parameter uses the AWS
+    # managed key aws/ssm, whose own policy lets the account's principals decrypt through SSM.
+    # A customer managed key would need it.
+    sid       = "ScrapeDoTokenAccess"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.scrape_do_parameter_arn]
   }
 
   # PR-026: the extractor publishes the scrape.do HTTP status as a custom metric

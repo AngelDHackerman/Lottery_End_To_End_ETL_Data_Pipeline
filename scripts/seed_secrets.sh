@@ -1,48 +1,41 @@
 #!/usr/bin/env bash
-# Creates the pipeline's one secret in Secrets Manager (PR-039, `make secrets`).
+# Creates the pipeline's one secret, the scrape.do token, in SSM Parameter Store
+# (`make secrets`; PR-039, moved from Secrets Manager in PR-070).
 #
-# The secret must exist BEFORE the first `make deploy`: terraform/modules/iam looks it up
-# by name (`data "aws_secretsmanager_secret"`) to scope the extractor Lambda's grant to its
-# ARN, so a plan in an account without it fails at that lookup.
+# Run it BEFORE the first `make deploy`. Terraform builds the parameter's ARN from its name
+# and never reads it, so a deploy without the parameter succeeds and the extractor Lambda is
+# what fails, at import, with ParameterNotFound.
 #
-# Its shape is whatever src/loteria/common/aws_secrets.py:get_scrape_do_token() reads — one
-# key, nothing else:
+# The parameter is a SecureString under the AWS managed key (aws/ssm), and its value is the
+# token itself: what src/loteria/common/aws_secrets.py:get_scrape_do_token() returns.
 #
-#   scrape_do_token   the scrape.do API token
-#
-# PR-062 dropped the bucket key (`s3_bucket_partitioned_data_storage_prod_arn`), as PR-041.2
-# had dropped the simple bucket's: a bucket name is not a secret, and Terraform passes it to
-# every component as PARTITIONED_BUCKET. The LIVE prod payload may still carry both old keys
-# until the owner removes them by hand (docs/runbooks/PR-062-bucket-out-of-secret.md);
-# get_scrape_do_token() ignores any extra key, so the two shapes are interchangeable to the
-# code.
-#
-# ⚠️ CREATE-ONLY. If a secret with this name already exists the script stops and changes
-# nothing — `make secrets` must never be the way the prod token gets overwritten. To
-# rotate the token, edit the secret deliberately (console, or `aws secretsmanager
-# put-secret-value` with the full JSON: it replaces the whole payload, not one key).
+# ⚠️ CREATE-ONLY. put-parameter without --overwrite fails if the parameter exists, so
+# `make secrets` can never overwrite the prod token. To rotate it:
+# docs/runbooks/PR-070-token-to-ssm.md §5.
 #
 # Never exercised against a fresh account: this stack was built by importing a running
 # pipeline (PR-004 onward) and has not been deployed from zero.
 #
-# Inputs, all optional (each is prompted for when unset; .envrc.example sets the first two):
-#   LOTERIA_SECRET_NAME   default lottery_secret_prod_2 (must match TF_VAR_lottery_secret_name)
-#   SCRAPE_DO_TOKEN       read silently when unset, so it never lands in shell history
-#   AWS_REGION            default us-east-1
+# Inputs, all optional (.envrc.example sets the first two):
+#   SCRAPE_DO_PARAMETER_NAME   default /loteria/prod/scrape_do_token (must match
+#                              TF_VAR_scrape_do_parameter_name)
+#   SCRAPE_DO_TOKEN            read silently when unset, so it never lands in shell history
+#   AWS_REGION                 default us-east-1
 set -euo pipefail
 
-SECRET_NAME="${LOTERIA_SECRET_NAME:-lottery_secret_prod_2}"
+PARAMETER_NAME="${SCRAPE_DO_PARAMETER_NAME:-/loteria/prod/scrape_do_token}"
 REGION="${AWS_REGION:-us-east-1}"
 
-# Only ResourceNotFoundException means "go ahead". Any other failure (expired credentials,
-# wrong profile, no permission) must stop here rather than be read as "no secret yet".
-if err="$(aws secretsmanager describe-secret --secret-id "$SECRET_NAME" --region "$REGION" \
+# Only ParameterNotFound means "go ahead". Any other failure (expired credentials, wrong
+# profile, no permission) must stop here, before asking for the token. No --with-decryption:
+# this only checks that it exists.
+if err="$(aws ssm get-parameter --name "$PARAMETER_NAME" --region "$REGION" \
   2>&1 >/dev/null)"; then
-  echo "❌  Secret '$SECRET_NAME' already exists in $REGION. Nothing was changed." >&2
-  echo "    This script only creates. To change a value, edit the secret deliberately." >&2
+  echo "❌  Parameter '$PARAMETER_NAME' already exists in $REGION. Nothing was changed." >&2
+  echo "    This script only creates. To rotate the token: docs/runbooks/PR-070-token-to-ssm.md" >&2
   exit 1
-elif [[ "$err" != *ResourceNotFoundException* ]]; then
-  echo "❌  Could not check for '$SECRET_NAME':" >&2
+elif [[ "$err" != *ParameterNotFound* ]]; then
+  echo "❌  Could not check for '$PARAMETER_NAME':" >&2
   echo "$err" >&2
   exit 1
 fi
@@ -57,25 +50,18 @@ if [[ -z "$token" ]]; then
   exit 1
 fi
 
-# json.dumps, not string interpolation: a token with a quote or backslash in it must not
-# produce a secret that get_scrape_do_token() then fails to parse inside the Lambda.
-payload="$(
-  TOKEN="$token" python3 -c '
-import json, os
-print(json.dumps({"scrape_do_token": os.environ["TOKEN"]}))'
-)"
-
-# --secret-string reads from a file:// path rather than the command line, so the token is
-# not visible in `ps` while the call runs.
+# --value reads from a file:// path rather than the command line, so the token is not visible
+# in `ps` while the call runs. No trailing newline: it would become part of the token.
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-printf '%s' "$payload" >"$tmp"
+printf '%s' "$token" >"$tmp"
 
-aws secretsmanager create-secret \
-  --name "$SECRET_NAME" \
+aws ssm put-parameter \
+  --name "$PARAMETER_NAME" \
   --description "Loteria pipeline: scrape.do token (read by loteria.common.aws_secrets)" \
-  --secret-string "file://$tmp" \
+  --type SecureString \
+  --value "file://$tmp" \
   --region "$REGION" \
-  --query ARN --output text
+  --query Version --output text
 
-echo "✅  Created '$SECRET_NAME'. Next: make deploy"
+echo "✅  Created '$PARAMETER_NAME'. Next: make deploy"

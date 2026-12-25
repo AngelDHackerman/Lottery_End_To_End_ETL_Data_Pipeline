@@ -20,6 +20,8 @@ Three grants were narrowed from `"*"` (applied in-place, so the first `plan` aft
 **not** a pure no-op — see the runbook):
 - **secretsmanager** (lambda + glue) → the single lottery secret ARN (resolved by name).
   PR-062 removed glue's grant: only the extractor Lambda reads the secret, for the token.
+  PR-070 moved the token to SSM: the Lambda's grant is now `ssm:GetParameter` on that one
+  parameter, with the ARN built from its name.
 - **Step Function glue job actions** → the transform job ARN.
 - **Step Function glue crawler actions** → the two silver crawler ARNs.
 

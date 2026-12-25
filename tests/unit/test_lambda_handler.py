@@ -23,7 +23,7 @@ TOKEN = "test-token"
 
 @pytest.fixture
 def handler(monkeypatch):
-    """Import the handler with the import chain's Secrets Manager call neutralised.
+    """Import the handler with the import chain's SSM call neutralised.
 
     ``lambda_handler`` imports ``scraping``, which reads its bucket (from the environment,
     PR-062) and its token at import time — so both have to be in place before either module

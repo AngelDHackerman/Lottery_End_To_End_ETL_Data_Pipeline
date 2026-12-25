@@ -11,7 +11,8 @@
 # LOTERIA_SECRET_NAME (via loteria.common.aws_secrets) to locate the Secrets Manager
 # secret; the region comes from AWS_REGION, which the Lambda runtime sets automatically.
 # As of PR-062 the code reads its bucket from PARTITIONED_BUCKET and only the scrape.do
-# token from the secret.
+# token from the secret. PR-070 moved that token to SSM Parameter Store, and
+# SCRAPE_DO_PARAMETER_NAME replaced LOTERIA_SECRET_NAME.
 
 # PR-019 splits the single fat artifact in two: `loteria/` ships in the function zip and
 # its third-party deps (requests, beautifulsoup4) ship in a layer. Build both with
@@ -108,14 +109,13 @@ resource "aws_lambda_function" "extractor_lambda" {
 
   environment {
     variables = {
-      # PR-010: bucket NAMES (not ARNs) + the secret name (LOTERIA_SECRET_NAME, which
-      # the code reads as of PR-017). PR-062: PARTITIONED_BUCKET is now what the extractor
-      # writes to (it used to read the bucket from the secret and ignore this), and the
-      # secret holds only the token. REGION is retained for reference; aws_secrets reads
-      # the region from AWS_REGION, which the Lambda runtime sets automatically.
-      PARTITIONED_BUCKET  = var.partitioned_bucket_name
-      REGION              = var.region
-      LOTERIA_SECRET_NAME = var.secret_name
+      # PARTITIONED_BUCKET is a bucket NAME, and what the extractor writes to (PR-062).
+      # SCRAPE_DO_PARAMETER_NAME says where the token is, never the token (PR-070). REGION is
+      # retained for reference; aws_secrets reads the region from AWS_REGION, which the
+      # Lambda runtime sets automatically.
+      PARTITIONED_BUCKET       = var.partitioned_bucket_name
+      REGION                   = var.region
+      SCRAPE_DO_PARAMETER_NAME = var.scrape_do_parameter_name
 
       # PR-041.2 removed SIMPLE_BUCKET and ENABLE_SIMPLE_BUCKET_WRITES. The flag's job was
       # to make 041.1 revertible by one line while the bytes were still in play; the code

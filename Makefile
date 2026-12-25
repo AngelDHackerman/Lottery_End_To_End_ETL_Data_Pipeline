@@ -4,7 +4,7 @@
 # '.[dev]'`) and the variables in .envrc.example. First deploy into an account, in order:
 #
 #   make bootstrap   remote state bucket, which also holds the locks (once per account)
-#   make secrets     the Secrets Manager secret the IAM module looks up by name
+#   make secrets     the scrape.do token, as an SSM parameter the extractor reads
 #   make deploy      build, terraform apply, upload the Glue artifacts
 #
 # That order has never been run from zero — the stack was built by importing a running
@@ -38,7 +38,7 @@ bootstrap: ## Plan/apply the remote Terraform state backend, against its own rem
 	  -backend-config=key=bootstrap/terraform.tfstate -input=false -lockfile=readonly && \
 	  terraform apply -var="aws_account_id=$$(aws sts get-caller-identity --query Account --output text)"
 
-secrets: ## Create the pipeline secret in Secrets Manager; refuses if it exists (PR-039)
+secrets: ## Store the scrape.do token in SSM; refuses if it exists (PR-039/PR-070)
 	bash scripts/seed_secrets.sh
 
 # PR-046. The layer is the only build artifact that pip-installs anything, so it is the

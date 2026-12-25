@@ -17,7 +17,7 @@ that should break a local `pytest` or a PR build. ``tests/conftest.py`` skips an
 ``integration`` unless ``RUN_LIVE_SCRAPER=1``.
 
 Note what this test deliberately does NOT do: import ``loteria.extractor.scraping``. That
-module calls ``get_scrape_do_token()`` at import time (Secrets Manager) and reads the token from
+module calls ``get_scrape_do_token()`` at import time (SSM) and reads the token from
 there. The canary takes its token from the environment instead, so it can run in GitHub
 Actions with no AWS credentials at all. The cost of that independence is that the selectors
 are written out twice — which ``test_selectors_match_the_extractor`` then guards against,
@@ -42,7 +42,7 @@ BASE_PROXY_URL = "https://api.scrape.do/"
 
 # The canary must take the SAME proxy path as the extractor or it stops being a canary: a
 # profile that works here and not in production tells you nothing. These are re-declared
-# rather than imported because importing scraping.py reaches Secrets Manager (see the module
+# rather than imported because importing scraping.py reaches SSM (see the module
 # docstring) — test_proxy_profile_matches_the_extractor reads the defaults straight out of
 # that file and fails if these three drift from it.
 #

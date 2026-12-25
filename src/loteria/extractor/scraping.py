@@ -19,7 +19,7 @@ from loteria.common.s3_utils import check_if_sorteo_exists, upload_to_s3
 # named logger and lets records propagate.
 logger = logging.getLogger(__name__)
 # PR-062: the bucket comes from the Lambda's environment (terraform/modules/etl-lambda sets
-# PARTITIONED_BUCKET), not from Secrets Manager: a bucket name is not a secret. Unset or
+# PARTITIONED_BUCKET), not from where the token is: a bucket name is not a secret. Unset or
 # empty fails the import, so the Lambda errors at init instead of writing to a bucket named "".
 partitioned_bucket = os.environ.get("PARTITIONED_BUCKET", "")
 if not partitioned_bucket:

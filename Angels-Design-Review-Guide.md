@@ -234,9 +234,10 @@ y qué devolvió.
   [`docs/runbooks/PR-047-extractor-proxy-retry.md`](docs/runbooks/PR-047-extractor-proxy-retry.md).
 - [ ] Busca `_scrubbed` en `scraping.py` y explica por qué existe. Un `ConnectionError` de
   `requests` incluye la URL completa, token incluido, y antes terminaba en los logs (PR-051).
-- [ ] Encuentra de dónde sale el token: el secreto del proyecto en Secrets Manager,
-  leído por [`src/loteria/common/aws_secrets.py`](src/loteria/common/aws_secrets.py). Verifica
-  que existe con `aws secretsmanager list-secrets`. **No lo leas con `get-secret-value`.**
+- [ ] Encuentra de dónde sale el token: un parámetro `SecureString` de SSM (desde PR-070; antes,
+  Secrets Manager), leído por
+  [`src/loteria/common/aws_secrets.py`](src/loteria/common/aws_secrets.py). Verifica que existe
+  con `aws ssm describe-parameters`. **No lo leas con `--with-decryption`.**
 - [x] **Rotar el token de scrape.do (hecho el 2026-11-26).** Es higiene: deja inútil
   cualquier copia vieja. Es una escritura en AWS, así que hazla a propósito y no a mitad de
   otra revisión. El mejor momento es el jueves, justo después de que la corrida termine en
@@ -244,7 +245,9 @@ y qué devolvió.
     1. Genera un token nuevo en el panel de scrape.do y guárdalo en un archivo temporal fuera
        del repo. Antes de usarlo, compruébalo gratis con el endpoint `/info` de scrape.do
        (`IsActive: true`).
-    2. Actualiza **solo** la llave `scrape_do_token` del secreto en Secrets Manager. El secreto
+    2. *(Desde PR-070 el token está en SSM y este paso cambió: ver el §5 de
+       [`docs/runbooks/PR-070-token-to-ssm.md`](docs/runbooks/PR-070-token-to-ssm.md). Lo que
+       sigue es como se hizo el 2026-11-26.)* Actualiza **solo** la llave `scrape_do_token` del secreto en Secrets Manager. El secreto
        es un JSON con otras llaves, así que no lo reemplaces entero: arma el JSON nuevo con
        `jq --rawfile`, compara llaves y largos sin mostrar valores y recién entonces corre
        `put-secret-value`. El token nunca va escrito en el comando, para que no quede en el

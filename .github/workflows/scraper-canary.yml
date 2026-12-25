@@ -36,7 +36,7 @@ jobs:
           python-version: "3.12"
 
       # Only what the contract test needs. It deliberately does not import
-      # loteria.extractor.scraping (that module calls Secrets Manager at import time), so
+      # loteria.extractor.scraping (that module calls SSM at import time), so
       # this job needs no AWS credentials at all — just the proxy token.
       - name: Install test dependencies
         run: pip install pytest requests beautifulsoup4

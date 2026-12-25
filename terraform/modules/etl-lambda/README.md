@@ -14,7 +14,8 @@ The function's environment variables now carry bucket **names** (not ARNs) plus
 the extractor code currently reads all its config from Secrets Manager
 (`src/loteria/common/aws_secrets.py`); PR-017 switches the code to consume these env vars.
 Since PR-062 the extractor reads its bucket from `PARTITIONED_BUCKET` and only the scrape.do
-token from the secret.
+token from the secret. Since PR-070 that token is an SSM SecureString, and
+`SCRAPE_DO_PARAMETER_NAME` replaces `LOTERIA_SECRET_NAME`.
 
 **PR-016:** the deployment zip now carries the `loteria` package at its root, so
 `handler` is `loteria.extractor.lambda_handler.lambda_handler` (was
@@ -56,7 +57,7 @@ ships it.
 
 - Inputs: `lambda_code_bucket`, `lambda_zip_key`, `lambda_zip_path`,
   `lambda_layer_zip_key`, `lambda_layer_zip_path`, `lambda_exec_role_arn`,
-  `partitioned_bucket_name`, `secret_name`, `region`,
+  `partitioned_bucket_name`, `scrape_do_parameter_name`, `region`,
   `environment`.
 - Outputs: `extractor_lambda_arn`, `extractor_lambda_name`, `deps_layer_arn`.
 
