@@ -202,8 +202,7 @@ resource "aws_glue_job" "silver_dq" {
   worker_type       = "G.1X"
   number_of_workers = 2
 
-  # A DQ run that hangs must not bill for hours. The validation itself is seconds — but see
-  # var.dq_timeout_minutes: almost all of this budget is spent before the script runs at all.
+  # A DQ run that hangs must not bill for hours. How it is sized: var.dq_timeout_minutes.
   timeout = var.dq_timeout_minutes
 
   command {
